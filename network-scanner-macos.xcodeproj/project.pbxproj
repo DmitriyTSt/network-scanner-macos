@@ -6,6 +6,12 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		B4D6D5A130D30FDF007986E0 /* ScannerCore in Frameworks */ = {isa = PBXBuildFile; productRef = B4D6D5B130D30FDF007986E0 /* ScannerCore */; };
+		B4D6D5A230D30FDF007986E0 /* ScannerNet in Frameworks */ = {isa = PBXBuildFile; productRef = B4D6D5B230D30FDF007986E0 /* ScannerNet */; };
+		B4D6D5A330D30FDF007986E0 /* ScannerData in Frameworks */ = {isa = PBXBuildFile; productRef = B4D6D5B330D30FDF007986E0 /* ScannerData */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		B4D6D4CF30D30FDF007986E0 /* network-scanner-macos.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "network-scanner-macos.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B4D6D5E130D30FDF007986E0 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
@@ -24,6 +30,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B4D6D5A130D30FDF007986E0 /* ScannerCore in Frameworks */,
+				B4D6D5A230D30FDF007986E0 /* ScannerNet in Frameworks */,
+				B4D6D5A330D30FDF007986E0 /* ScannerData in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -75,6 +84,9 @@
 			);
 			name = "network-scanner-macos";
 			packageProductDependencies = (
+				B4D6D5B130D30FDF007986E0 /* ScannerCore */,
+				B4D6D5B230D30FDF007986E0 /* ScannerNet */,
+				B4D6D5B330D30FDF007986E0 /* ScannerData */,
 			);
 			productName = "network-scanner-macos";
 			productReference = B4D6D4CF30D30FDF007986E0 /* network-scanner-macos.app */;
@@ -96,14 +108,17 @@
 				};
 			};
 			buildConfigurationList = B4D6D4CA30D30FDF007986E0 /* Build configuration list for PBXProject "network-scanner-macos" */;
-			developmentRegion = en;
+			developmentRegion = ru;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
+				ru,
 				Base,
 			);
 			mainGroup = B4D6D4C630D30FDF007986E0;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B4D6D5C130D30FDF007986E0 /* XCLocalSwiftPackageReference "Packages/ScannerKit" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B4D6D4D030D30FDF007986E0 /* Products */;
 			projectDirPath = "";
@@ -188,7 +203,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -245,7 +260,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
-				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = macosx;
@@ -264,10 +279,16 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_PREVIEWS = YES;
+				ENABLE_RESOURCE_ACCESS_LOCATION = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Приложение опрашивает устройства вашей локальной сети, чтобы показать их список. Результаты остаются на этом Mac.";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Название сети Wi-Fi macOS сообщает только приложениям с доступом к геолокации. Координаты приложение не запрашивает и не хранит.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Название сети Wi-Fi macOS сообщает только приложениям с доступом к геолокации. Координаты приложение не запрашивает и не хранит.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -296,10 +317,16 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = YES;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES;
 				ENABLE_PREVIEWS = YES;
+				ENABLE_RESOURCE_ACCESS_LOCATION = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Приложение опрашивает устройства вашей локальной сети, чтобы показать их список. Результаты остаются на этом Mac.";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Название сети Wi-Fi macOS сообщает только приложениям с доступом к геолокации. Координаты приложение не запрашивает и не хранит.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Название сети Wi-Fi macOS сообщает только приложениям с доступом к геолокации. Координаты приложение не запрашивает и не хранит.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -339,6 +366,28 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B4D6D5C130D30FDF007986E0 /* XCLocalSwiftPackageReference "Packages/ScannerKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/ScannerKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		B4D6D5B130D30FDF007986E0 /* ScannerCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ScannerCore;
+		};
+		B4D6D5B230D30FDF007986E0 /* ScannerNet */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ScannerNet;
+		};
+		B4D6D5B330D30FDF007986E0 /* ScannerData */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ScannerData;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = B4D6D4C730D30FDF007986E0 /* Project object */;
 }
