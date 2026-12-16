@@ -1,0 +1,9 @@
+// Подпись приложения.
+// Команда разработчика не хранится в репозитории: создай рядом файл Local.xcconfig
+// (он в .gitignore) со строкой
+//     DEVELOPMENT_TEAM = <Team ID из developer.apple.com>
+// Без него Xcode попросит выбрать команду в Signing & Capabilities.
+
+DEVELOPMENT_TEAM =
+
+#include? "Local.xcconfig"
