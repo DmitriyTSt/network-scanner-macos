@@ -13,7 +13,16 @@ enum InterfaceReader {
         readServices(into: &facts)
         if let store { readServiceStates(from: store, into: &facts) }
         readWiFi(into: &facts)
-        return InterfaceAssembler.assemble(facts)
+        return InterfaceAssembler.assemble(facts).map(addGatewayMAC)
+    }
+
+    /// При ручной настройке адреса MAC шлюза в сведениях о службе может не быть, но он есть в ARP-таблице.
+    private static func addGatewayMAC(to interface: NetworkInterface) -> NetworkInterface {
+        guard interface.supportsARP, interface.gatewayMAC == nil, let gateway = interface.gateway else { return interface }
+        var interface = interface
+        let entries = try? ArpTable.read(interfaceIndex: if_nametoindex(interface.name))
+        interface.gatewayMAC = entries?.first { $0.address == gateway }?.mac
+        return interface
     }
 
     /// Только адреса IPv4: дешевле полного чтения, нужно часто во время скана.
@@ -108,7 +117,11 @@ enum InterfaceReader {
             // У записи DNS часто нет InterfaceName, поэтому она связывается по id службы.
             if let interfaceName = value["InterfaceName"] as? String { state.interfaceName = interfaceName }
             if parts[4] == "IPv4" {
-                state.router = (value["Router"] as? String).flatMap { IPv4Address($0) }
+                let router = value["Router"] as? String
+                state.router = router.flatMap { IPv4Address($0) }
+                if router != nil, value["ARPResolvedIPAddress"] as? String == router {
+                    state.routerMAC = (value["ARPResolvedHardwareAddress"] as? String).flatMap { MacAddress($0) }
+                }
             } else {
                 state.dns = value["ServerAddresses"] as? [String] ?? []
             }

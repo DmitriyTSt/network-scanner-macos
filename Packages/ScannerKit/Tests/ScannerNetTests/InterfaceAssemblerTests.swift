@@ -24,7 +24,10 @@ struct InterfaceAssemblerTests {
             services: [.init(id: "VPN", name: "Рабочий VPN", interfaceName: nil), .init(id: "WIFI", name: "Wi-Fi", interfaceName: "en0")],
             serviceStates: [
                 "VPN": .init(interfaceName: "utun7", router: IPv4Address("10.8.0.1"), dns: ["10.8.0.53"]),
-                "WIFI": .init(interfaceName: "en0", router: IPv4Address("192.168.1.1"), dns: ["192.168.1.1", "8.8.8.8"]),
+                "WIFI": .init(
+                    interfaceName: "en0", router: IPv4Address("192.168.1.1"), routerMAC: MacAddress("00:11:22:33:44:01"),
+                    dns: ["192.168.1.1", "8.8.8.8"]
+                ),
             ],
             wifi: ["en0": .init(ssid: "Home", rssi: -50)]
         )
@@ -44,6 +47,7 @@ struct InterfaceAssemblerTests {
         #expect(wifi.kind == .wifi)
         #expect(wifi.supportsARP)
         #expect(wifi.gateway?.description == "192.168.1.1")
+        #expect(wifi.gatewayMAC?.description == "00:11:22:33:44:01")
         #expect(wifi.dns == ["192.168.1.1", "8.8.8.8"])
         #expect(wifi.ssid == "Home")
         #expect(wifi.rssi == -50)

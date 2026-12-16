@@ -8,7 +8,7 @@ struct InterfaceMenu: View {
     var body: some View {
         Menu {
             if let scan = model.scan, scan.isRunning {
-                Text("Идёт другая операция: сканирование сети «\(scan.interface.networkTitle)»")
+                Text("Идёт другая операция: сканирование сети «\(scan.interface.networkTitle(in: model.network(model.scanNetworkID)))»")
                 Button("Остановить") { model.cancelOperation() }
                 Divider()
             }

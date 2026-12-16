@@ -1,6 +1,7 @@
 /// Событие скана сети. Последним всегда приходит ровно одно `finished`.
 public enum ScanEvent: Hashable, Sendable {
     /// Проверки пройдены, скан начался. При ошибке до начала этого события нет.
+    /// Интерфейс дополнен MAC шлюза, если его удалось узнать.
     case started(NetworkInterface)
     case found(IPv4Address, MacAddress)
     case info(IPv4Address, MacAddress, DeviceInfo)

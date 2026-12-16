@@ -15,6 +15,8 @@ public struct NetworkInterface: Hashable, Sendable, Identifiable {
     public let mask: IPv4Mask
     public let mac: MacAddress?
     public let gateway: IPv4Address?
+    /// По нему сеть узнаётся в истории. `nil`, если система его ещё не знает.
+    public var gatewayMAC: MacAddress?
     public let dns: [String]
     /// `nil`, если это не Wi-Fi или нет доступа к геолокации.
     public let ssid: String?
@@ -30,6 +32,7 @@ public struct NetworkInterface: Hashable, Sendable, Identifiable {
         mask: IPv4Mask,
         mac: MacAddress? = nil,
         gateway: IPv4Address? = nil,
+        gatewayMAC: MacAddress? = nil,
         dns: [String] = [],
         ssid: String? = nil,
         rssi: Int? = nil
@@ -42,6 +45,7 @@ public struct NetworkInterface: Hashable, Sendable, Identifiable {
         self.mask = mask
         self.mac = mac
         self.gateway = gateway
+        self.gatewayMAC = gatewayMAC
         self.dns = dns
         self.ssid = ssid
         self.rssi = rssi

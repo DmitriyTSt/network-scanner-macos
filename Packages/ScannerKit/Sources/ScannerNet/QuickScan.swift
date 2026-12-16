@@ -17,11 +17,13 @@ enum ScanTiming {
     /// Сколько ждать, пока освободится очередь отправки, прежде чем пропустить адрес.
     static let busyLimit = 2.0
     static let accessAttempts = 3
+    /// Сколько ждать MAC шлюза, если система его не знает.
+    static let gatewayWait = 1.0
 }
 
 /// Один быстрый скан: ARP-проход, повтор по ненайденным, ICMP RTT. Порядок — как в `nodemcu/src/scanner.cpp`.
 final class QuickScan {
-    private let interface: NetworkInterface
+    private var interface: NetworkInterface
     private let transport: any ScanTransport
     private let responders: ResponderMemory
     private let emit: (ScanEvent) -> Void
@@ -59,9 +61,10 @@ final class QuickScan {
     func run() async throws {
         guard let subnet = interface.subnet else { throw ScanFailure.subnetUnsupported }
         try await checkAccess()
+        own = transport.ownAddresses().union([interface.address])
+        interface.gatewayMAC = try await gatewayMAC()
         emit(.started(interface))
 
-        own = transport.ownAddresses().union([interface.address])
         freshness = ArpFreshness(
             snapshot: try transport.arpEntries(),
             scanStart: transport.wallClock,
@@ -90,6 +93,24 @@ final class QuickScan {
             case .denied where attempt == ScanTiming.accessAttempts: throw ScanFailure.localNetworkDenied
             case .denied: await transport.sleep(0.3)
             }
+        }
+    }
+
+    /// По MAC шлюза сеть узнаётся в истории (docs/requirements.md §4), поэтому он нужен до начала скана.
+    /// Шлюз не ответил — скан идёт без него.
+    private func gatewayMAC() async throws -> MacAddress? {
+        if let mac = interface.gatewayMAC { return mac }
+        guard let gateway = interface.gateway, interface.subnet?.contains(gateway) == true, !own.contains(gateway) else {
+            return nil
+        }
+        let deadline = transport.now + ScanTiming.gatewayWait
+        var sent = false
+        while true {
+            try Task.checkCancellation()
+            if let mac = try transport.arpEntries().first(where: { $0.address == gateway })?.mac { return mac }
+            guard transport.now < deadline else { return nil }
+            if !sent { sent = transport.sendDiscovery(to: gateway) != .busy }
+            await transport.sleep(0.05)
         }
     }
 

@@ -108,10 +108,10 @@ struct ScanEngineTests {
         engine = ScanEngine { [network] _ in network }
     }
 
-    private func interface(prefix: UInt32 = 24) -> NetworkInterface {
+    private func interface(prefix: UInt32 = 24, gatewayMAC: MacAddress? = mac(1)) -> NetworkInterface {
         NetworkInterface(
             name: "en0", kind: .wifi, supportsARP: true, address: ip(34),
-            mask: IPv4Mask(rawValue: ~UInt32(0) << (32 - prefix))!, gateway: ip(1)
+            mask: IPv4Mask(rawValue: ~UInt32(0) << (32 - prefix))!, gateway: ip(1), gatewayMAC: gatewayMAC
         )
     }
 
@@ -131,6 +131,40 @@ struct ScanEngineTests {
 
     private func old(_ last: Int, mac value: UInt8, age: Int) {
         network.table[ip(last)] = ArpEntry(address: ip(last), mac: mac(value), confirmedAt: FakeNetwork.epoch - age)
+    }
+
+    // MARK: - MAC шлюза
+
+    private func started(gatewayMAC: MacAddress?) async -> NetworkInterface? {
+        var events: [ScanEvent] = []
+        for await event in engine.start(on: interface(gatewayMAC: gatewayMAC)).events { events.append(event) }
+        #expect(outcomes(events) == [.done])
+        guard case let .started(interface) = events.first else { return nil }
+        return interface
+    }
+
+    @Test func knownGatewayIsNotAsked() async {
+        network.hosts = [ip(1): .init(mac: 1)]
+        #expect(await started(gatewayMAC: mac(1))?.gatewayMAC == mac(1))
+        #expect(network.discoveries.count { $0 == ip(1) } == 1)
+    }
+
+    @Test func unknownGatewayIsResolvedBeforeStart() async {
+        network.hosts = [ip(1): .init(mac: 1)]
+        #expect(await started(gatewayMAC: nil)?.gatewayMAC == mac(1))
+        // Найденный до начала скана шлюз всё равно попадает в список.
+        #expect(found(await scan()) == [ip(1)])
+    }
+
+    @Test func gatewayIsTakenFromTable() async {
+        old(1, mac: 1, age: 600)
+        #expect(await started(gatewayMAC: nil)?.gatewayMAC == mac(1))
+    }
+
+    @Test func silentGatewayDoesNotStopScan() async {
+        let interface = await started(gatewayMAC: nil)
+        #expect(interface != nil && interface?.gatewayMAC == nil)
+        #expect(network.now < 7)
     }
 
     // MARK: - Обнаружение

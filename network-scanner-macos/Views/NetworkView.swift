@@ -1,4 +1,5 @@
 import ScannerCore
+import ScannerData
 import SwiftUI
 
 /// Средняя колонка: состояние сети, ход скана и список устройств.
@@ -14,13 +15,17 @@ struct NetworkView: View {
     var body: some View {
         VStack(spacing: 0) {
             progressBar
+            if let problem = model.historyProblem {
+                banner(Text(verbatim: problem.text), systemImage: "externaldrive.badge.exclamationmark") {}
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .overlay(alignment: .bottom) { NoticeView() }
-        .navigationTitle(Text(verbatim: shownInterface?.networkTitle ?? String(localized: "Сканер сети")))
-        .navigationSubtitle(Text(verbatim: model.displayedScan?.subtitle ?? shownInterface?.networkSubtitle ?? ""))
+        .navigationTitle(Text(verbatim: title))
+        .navigationSubtitle(Text(verbatim: subtitle))
         .toolbar { toolbar }
+        .task(id: model.shownNetworkID) { await model.observeShownNetwork() }
         .alert("Большая подсеть", isPresented: $confirmsLargeSubnet) {
             Button("Продолжить") { model.startScan() }
             Button("Отмена", role: .cancel) {}
@@ -29,19 +34,27 @@ struct NetworkView: View {
         }
     }
 
-    private var shownInterface: NetworkInterface? {
-        model.currentInterface ?? model.displayedScan?.interface
+    private var title: String {
+        let network = model.shownSnapshot?.network ?? model.network(model.shownNetworkID)
+        return model.shownInterface?.networkTitle(in: network) ?? network?.title ?? String(localized: "Сканер сети")
     }
 
+    private var subtitle: String {
+        if let scan = model.displayedScan { return scan.subtitle }
+        if model.shownNetworkID != nil { return model.shownSnapshot?.subtitle ?? "" }
+        return model.shownInterface?.networkSubtitle ?? ""
+    }
+
+    /// Сеть, в которой Mac сейчас не находится, сканировать нельзя — кнопки нет.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            if model.isBusy {
+            if model.displayedScan?.isRunning == true {
                 Button("Остановить", systemImage: "stop.fill") { model.cancelOperation() }
                     .disabled(model.scan?.cancelRequested == true)
                     .help("Остановить сканирование. Найденные устройства останутся в списке.")
-            } else {
+            } else if model.shownInterface != nil {
                 Button("Сканировать сеть", systemImage: "arrow.clockwise", action: scan)
-                    .disabled(model.currentInterface == nil)
+                    .disabled(model.isBusy)
                     .help("Найти устройства в сети")
             }
         }
@@ -76,10 +89,54 @@ struct NetworkView: View {
     // MARK: - Содержимое
 
     @ViewBuilder private var content: some View {
+        if model.shownNetworkID != nil {
+            if let snapshot = model.shownSnapshot {
+                networkContent(snapshot)
+            } else {
+                // Сеть читается из базы доли секунды: индикатор только мигнул бы.
+                Color.clear
+            }
+        } else if model.networks == nil {
+            ProgressView()
+        } else {
+            unknownNetworkContent
+        }
+    }
+
+    /// Сеть из истории, в том числе текущая.
+    @ViewBuilder private func networkContent(_ snapshot: NetworkSnapshot) -> some View {
+        if let failure = model.displayedScan?.failure, snapshot.items.isEmpty, model.shownInterface != nil {
+            failureContent(failure)
+        } else {
+            VStack(spacing: 0) {
+                if model.displayedScan?.failure == .localNetworkDenied {
+                    banner(Text("Нет доступа к локальной сети"), systemImage: "lock.shield") {
+                        Button("Открыть настройки") { openURL(Self.localNetworkSettings) }
+                    }
+                }
+                // Сеть пропала, пока её смотрели: список остаётся на виду.
+                if model.sidebarItem == .current, model.shownInterface == nil {
+                    banner(
+                        Text("Mac не подключён к этой сети. Показан последний результат."), systemImage: "network.slash"
+                    ) {
+                        if case .disconnected = model.resolution {
+                            Button("Выбирать автоматически") { model.selection = .automatic }
+                        }
+                    }
+                }
+                DeviceListView(snapshot: snapshot, current: model.shownInterface)
+            }
+        }
+    }
+
+    /// Сети ещё нет в истории, или Mac не подключён ни к какой.
+    @ViewBuilder private var unknownNetworkContent: some View {
         switch model.resolution {
         case let .ready(interface):
-            if let scan = model.displayedScan {
-                scanContent(scan, interface: interface)
+            if let failure = model.displayedScan?.failure {
+                failureContent(failure)
+            } else if model.displayedScan?.isRunning == true {
+                DeviceListView(snapshot: nil, current: interface)
             } else {
                 ContentUnavailableView {
                     Label("Сеть ещё не сканировалась", systemImage: "dot.radiowaves.left.and.right")
@@ -89,68 +146,38 @@ struct NetworkView: View {
                 }
             }
         case let .disconnected(name, title):
-            offlineContent {
-                ContentUnavailableView {
-                    Label("Интерфейс «\(title)» (\(name)) отключён", systemImage: "cable.connector.slash")
-                } description: {
-                    Text("Подключите его снова или выберите другой.")
-                } actions: {
-                    Button("Выбирать автоматически") { model.selection = .automatic }
-                }
+            ContentUnavailableView {
+                Label("Интерфейс «\(title)» (\(name)) отключён", systemImage: "cable.connector.slash")
+            } description: {
+                Text("Подключите его снова или выберите другой.")
+            } actions: {
+                Button("Выбирать автоматически") { model.selection = .automatic }
             }
         case .noNetwork:
-            offlineContent {
-                ContentUnavailableView {
-                    Label("Нет подключения к сети", systemImage: "network.slash")
-                } description: {
-                    Text(hasOtherInterfaces
-                        ? "Подключите Mac к Wi-Fi или кабелю либо выберите другой интерфейс слева."
-                        : "Подключите Mac к Wi-Fi или кабелю.")
-                }
+            ContentUnavailableView {
+                Label("Нет подключения к сети", systemImage: "network.slash")
+            } description: {
+                Text(hasOtherInterfaces
+                    ? "Подключите Mac к Wi-Fi или кабелю либо выберите другой интерфейс слева."
+                    : "Подключите Mac к Wi-Fi или кабелю.")
             }
         case nil:
             ProgressView()
         }
     }
 
-    @ViewBuilder private func scanContent(_ scan: ScanState, interface: NetworkInterface) -> some View {
-        if let failure = scan.failure, scan.devices.isEmpty {
-            if failure == .localNetworkDenied {
-                accessDenied
-            } else {
-                ContentUnavailableView {
-                    Label("Сканирование не удалось", systemImage: "exclamationmark.triangle")
-                } description: {
-                    Text(verbatim: failure.text)
-                } actions: {
-                    Button("Сканировать снова", action: self.scan)
-                }
-            }
+    @ViewBuilder private func failureContent(_ failure: ScanFailure) -> some View {
+        if failure == .localNetworkDenied {
+            accessDenied
         } else {
-            VStack(spacing: 0) {
-                if scan.failure == .localNetworkDenied {
-                    banner("Нет доступа к локальной сети", systemImage: "lock.shield") {
-                        Button("Открыть настройки") { openURL(Self.localNetworkSettings) }
-                    }
-                }
-                DeviceListView(scan: scan, current: interface)
+            ContentUnavailableView {
+                Label("Сканирование не удалось", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(verbatim: failure.text)
+            } actions: {
+                Button("Сканировать снова", action: scan)
+                    .disabled(model.isBusy)
             }
-        }
-    }
-
-    /// Сеть пропала: найденное до этого остаётся на виду.
-    @ViewBuilder private func offlineContent(@ViewBuilder placeholder: () -> some View) -> some View {
-        if let scan = model.displayedScan {
-            VStack(spacing: 0) {
-                banner("Mac не подключён к этой сети. Показан последний результат.", systemImage: "network.slash") {
-                    if case .disconnected = model.resolution {
-                        Button("Выбирать автоматически") { model.selection = .automatic }
-                    }
-                }
-                DeviceListView(scan: scan, current: nil)
-            }
-        } else {
-            placeholder()
         }
     }
 
@@ -166,12 +193,12 @@ struct NetworkView: View {
     }
 
     private func banner(
-        _ text: LocalizedStringKey,
+        _ text: Text,
         systemImage: String,
         @ViewBuilder action: () -> some View
     ) -> some View {
         HStack {
-            Label(text, systemImage: systemImage)
+            Label { text } icon: { Image(systemName: systemImage) }
             Spacer()
             action()
         }

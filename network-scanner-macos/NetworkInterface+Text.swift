@@ -45,4 +45,13 @@ extension NetworkInterface {
         case .other: String(localized: "Сеть")
         }
     }
+
+    /// Имя сети с учётом истории: своё → SSID → «Wi-Fi · 192.168.1.0/24».
+    func networkTitle(in network: NetworkRecord?) -> String {
+        network?.userName ?? ssid ?? network?.ssid ?? networkTitle
+    }
+
+    func networkSubtitle(in network: NetworkRecord?) -> String {
+        networkTitle(in: network) == networkTitle && ssid == nil ? titleWithName : subnetText
+    }
 }

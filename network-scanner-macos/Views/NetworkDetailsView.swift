@@ -15,7 +15,7 @@ struct NetworkDetailsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: interface.networkTitle).font(.headline)
+            Text(verbatim: interface.networkTitle(in: model.network(model.currentNetworkID))).font(.headline)
 
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
                 row("Интерфейс", interface.titleWithName)

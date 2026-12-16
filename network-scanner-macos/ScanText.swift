@@ -5,7 +5,7 @@ import ScannerCore
 extension ScanState {
     /// «ARP-обнаружение: 120 из 254 · найдено: 4», «Найдено устройств: 12».
     var subtitle: String {
-        let count = devices.count
+        let count = foundCount
         switch status {
         case .running:
             if cancelRequested { return String(localized: "Отмена…") }
@@ -15,12 +15,6 @@ extension ScanState {
         case .finished(.cancelled): return String(localized: "Отменено: \(count) уст. (неполный)")
         case .finished(.failed): return String(localized: "Прервано: \(count) уст. (неполный)")
         }
-    }
-
-    var hint: String {
-        isPartial
-            ? String(localized: "Отсутствие устройства в неполном списке не означает, что оно отключено.")
-            : String(localized: "Отсутствие устройства в списке не означает, что оно выключено: спящие устройства и сети с изоляцией клиентов (AP isolation) могут не отвечать.")
     }
 }
 

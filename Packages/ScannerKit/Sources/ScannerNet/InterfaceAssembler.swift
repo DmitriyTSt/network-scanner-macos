@@ -29,6 +29,7 @@ struct InterfaceFacts {
     struct ServiceState {
         var interfaceName: String?
         var router: IPv4Address?
+        var routerMAC: MacAddress?
         var dns: [String] = []
     }
 
@@ -91,6 +92,7 @@ enum InterfaceAssembler {
                 mask: chosen.mask,
                 mac: facts.macs[name],
                 gateway: gateway,
+                gatewayMAC: primary?.value.routerMAC,
                 dns: dns,
                 ssid: facts.wifi[name]?.ssid,
                 rssi: facts.wifi[name]?.rssi

@@ -10,12 +10,22 @@ let package = Package(
         .library(name: "ScannerNet", targets: ["ScannerNet"]),
         .library(name: "ScannerData", targets: ["ScannerData"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1"),
+    ],
     targets: [
-        .target(name: "ScannerCore"),
+        .target(name: "ScannerCore", resources: [.copy("Resources/oui.tsv")]),
         .target(name: "ScannerNet", dependencies: ["ScannerCore"]),
-        .target(name: "ScannerData", dependencies: ["ScannerCore"]),
+        .target(name: "ScannerData", dependencies: [
+            "ScannerCore",
+            .product(name: "GRDB", package: "GRDB.swift"),
+        ]),
         .testTarget(name: "ScannerCoreTests", dependencies: ["ScannerCore"]),
         .testTarget(name: "ScannerNetTests", dependencies: ["ScannerNet"]),
+        .testTarget(name: "ScannerDataTests", dependencies: [
+            "ScannerData",
+            .product(name: "GRDB", package: "GRDB.swift"),
+        ]),
     ],
     swiftLanguageModes: [.v6]
 )
