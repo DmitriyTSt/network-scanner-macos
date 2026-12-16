@@ -1,0 +1,159 @@
+import Darwin
+import Foundation
+import ScannerCore
+import Synchronization
+
+/// Настоящая сеть.
+final class SystemScanTransport: ScanTransport {
+    /// Подключённые сокеты живут до ответа. Предел открытых файлов у приложения — 256.
+    private static let maxRefusalSockets = 64
+
+    private let interface: NetworkInterface
+    private let index: UInt32
+    private let discovery: Socket
+    private let icmp: IcmpSocket
+    private var refusalSockets: [(address: IPv4Address, socket: Socket)] = []
+
+    let reachableTime = ArpTable.reachableTime
+
+    init(interface: NetworkInterface) throws {
+        self.interface = interface
+        index = if_nametoindex(interface.name)
+        guard index != 0 else { throw ScanFailure.noNetwork }
+        discovery = try Socket(type: SOCK_DGRAM, interfaceIndex: index)
+        icmp = try IcmpSocket(interfaceIndex: index)
+    }
+
+    var now: TimeInterval { MonotonicTime.now }
+    var wallClock: Int { Darwin.time(nil) }
+
+    func sleep(_ seconds: TimeInterval) async {
+        try? await Task.sleep(for: .seconds(seconds), tolerance: .zero)
+    }
+
+    func linkStatus() -> LinkStatus {
+        let current = InterfaceReader.ipv4Addresses()
+        guard current.contains(where: {
+            $0.name == interface.name && $0.address == interface.address && $0.flags & IFF_UP != 0
+        }) else { return .lost }
+        return LocalNetworkAccess.isAllowed(on: interface) ? .ready : .denied
+    }
+
+    func ownAddresses() -> Set<IPv4Address> {
+        Set(InterfaceReader.ipv4Addresses().map(\.address))
+    }
+
+    func arpEntries() throws -> [ArpEntry] {
+        try ArpTable.read(interfaceIndex: index)
+    }
+
+    func sendDiscovery(to address: IPv4Address) -> SendResult {
+        result(discovery.send([0], to: address, port: LocalNetworkAccess.discardPort))
+    }
+
+    func sendEcho(to address: IPv4Address, sequence: UInt16) -> SendResult {
+        result(icmp.send(to: address, sequence: sequence))
+    }
+
+    func sendRefusalProbe(to address: IPv4Address) {
+        refusalSockets.removeAll { $0.address == address }
+        guard refusalSockets.count < Self.maxRefusalSockets,
+              let socket = try? Socket(type: SOCK_DGRAM, interfaceIndex: index),
+              socket.connect(to: address, port: LocalNetworkAccess.discardPort) == 0,
+              socket.send([0]) == 0
+        else { return }
+        refusalSockets.append((address, socket))
+    }
+
+    func receiveEchoes() -> [EchoReply] { icmp.takeReplies() }
+
+    func receiveRefusals() -> [IPv4Address] {
+        var refused: [IPv4Address] = []
+        refusalSockets.removeAll { address, socket in
+            var byte: UInt8 = 0
+            let received = recv(socket.descriptor, &byte, 1, 0)
+            // Любой ответ узла подтверждает, что он в сети.
+            guard received >= 0 || errno == ECONNREFUSED else { return false }
+            refused.append(address)
+            return true
+        }
+        return refused
+    }
+
+    private func result(_ error: Int32) -> SendResult {
+        switch error {
+        case 0: .sent
+        case ENOBUFS, EAGAIN, EINTR: .busy
+        default: .rejected
+        }
+    }
+}
+
+enum MonotonicTime {
+    static var now: TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
+}
+
+/// ICMP echo через datagram-сокет: прав не требует.
+///
+/// Ответы читаются на отдельной очереди сразу по приходе, иначе шаг скана исказил бы время отклика.
+final class IcmpSocket {
+    private let socket: Socket
+    private let identifier = UInt16.random(in: 1...UInt16.max)
+    private let inbox = Inbox()
+    private let source: any DispatchSourceRead
+
+    private final class Inbox: Sendable {
+        let replies = Mutex<[EchoReply]>([])
+    }
+
+    init(interfaceIndex: UInt32) throws {
+        let socket = try Socket(type: SOCK_DGRAM, protocol: IPPROTO_ICMP, interfaceIndex: interfaceIndex)
+        self.socket = socket
+        let queue = DispatchQueue(label: "ScannerKit.ICMP", qos: .userInteractive)
+        source = DispatchSource.makeReadSource(fileDescriptor: socket.descriptor, queue: queue)
+        let descriptor = socket.descriptor
+        source.setEventHandler { [inbox, identifier] in
+            Self.receive(from: descriptor, identifier: identifier, into: inbox)
+        }
+        // Дескриптор нельзя закрыть раньше, чем источник закончит с ним работать.
+        let retained = Unmanaged.passRetained(socket)
+        let address = UInt(bitPattern: retained.toOpaque())
+        source.setCancelHandler {
+            Unmanaged<Socket>.fromOpaque(UnsafeRawPointer(bitPattern: address)!).release()
+        }
+        source.activate()
+    }
+
+    deinit { source.cancel() }
+
+    func send(to address: IPv4Address, sequence: UInt16) -> Int32 {
+        socket.send(IcmpPacket.echoRequest(identifier: identifier, sequence: sequence), to: address, port: 0)
+    }
+
+    func takeReplies() -> [EchoReply] {
+        inbox.replies.withLock { replies in
+            defer { replies.removeAll() }
+            return replies
+        }
+    }
+
+    private static func receive(from descriptor: Int32, identifier: UInt16, into inbox: Inbox) {
+        var buffer = [UInt8](repeating: 0, count: 1500)
+        while true {
+            var sender = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let count = withUnsafeMutablePointer(to: &sender) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    recvfrom(descriptor, &buffer, buffer.count, 0, $0, &length)
+                }
+            }
+            guard count > 0 else { return }
+            let receivedAt = MonotonicTime.now
+            guard let sequence = IcmpPacket.echoReplySequence(in: buffer[..<count], identifier: identifier) else { continue }
+            let address = IPv4Address(rawValue: UInt32(bigEndian: sender.sin_addr.s_addr))
+            inbox.replies.withLock {
+                $0.append(EchoReply(address: address, sequence: sequence, receivedAt: receivedAt))
+            }
+        }
+    }
+}

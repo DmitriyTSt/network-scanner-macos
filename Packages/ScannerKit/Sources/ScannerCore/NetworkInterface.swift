@@ -51,4 +51,11 @@ public struct NetworkInterface: Hashable, Sendable, Identifiable {
 
     /// `nil` для масок /31 и /32.
     public var subnet: IPv4Subnet? { IPv4Subnet(address: address, mask: mask) }
+
+    /// Та же ли это сеть. SSID и шлюз могут стать известны позже, поэтому `nil` различием не считается.
+    public func isSameNetwork(as other: NetworkInterface) -> Bool {
+        func compatible<T: Equatable>(_ lhs: T?, _ rhs: T?) -> Bool { lhs == nil || rhs == nil || lhs == rhs }
+        return name == other.name && subnet == other.subnet
+            && compatible(gateway, other.gateway) && compatible(ssid, other.ssid)
+    }
 }

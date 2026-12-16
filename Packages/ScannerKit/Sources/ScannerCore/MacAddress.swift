@@ -6,6 +6,12 @@ public struct MacAddress: Hashable, Sendable {
         guard bytes.count == 6 else { return nil }
         value = bytes.reduce(0) { $0 << 8 | UInt64($1) }
     }
+
+    /// Адрес назначен не производителем (бит 0x02 первого байта): так выглядят случайные MAC телефонов.
+    public var isRandom: Bool { value >> 40 & 0x02 != 0 }
+
+    /// Групповой адрес, в том числе broadcast: устройству принадлежать не может.
+    public var isMulticast: Bool { value >> 40 & 0x01 != 0 }
 }
 
 extension MacAddress: CustomStringConvertible {

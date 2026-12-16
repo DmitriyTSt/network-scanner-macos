@@ -16,6 +16,13 @@ enum InterfaceReader {
         return InterfaceAssembler.assemble(facts)
     }
 
+    /// Только адреса IPv4: дешевле полного чтения, нужно часто во время скана.
+    static func ipv4Addresses() -> [InterfaceFacts.Address] {
+        var facts = InterfaceFacts()
+        readAddresses(into: &facts)
+        return facts.addresses
+    }
+
     private static func readAddresses(into facts: inout InterfaceFacts) {
         var head: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&head) == 0, let head else { return }

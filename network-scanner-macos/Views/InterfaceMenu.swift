@@ -7,16 +7,22 @@ struct InterfaceMenu: View {
 
     var body: some View {
         Menu {
+            if let scan = model.scan, scan.isRunning {
+                Text("Идёт другая операция: сканирование сети «\(scan.interface.networkTitle)»")
+                Button("Остановить") { model.cancelOperation() }
+                Divider()
+            }
             Toggle(isOn: selected(.automatic)) {
                 Text(verbatim: automaticTitle)
             }
+            .disabled(model.isBusy)
             Divider()
             ForEach(model.interfaces ?? []) { interface in
                 Toggle(isOn: selected(.manual(name: interface.name, title: interface.title))) {
                     Text(verbatim: interface.titleWithName)
                     Text(verbatim: subtitle(of: interface))
                 }
-                .disabled(!interface.supportsARP)
+                .disabled(!interface.supportsARP || model.isBusy)
             }
             // Отключённый интерфейс остаётся в списке: видно, что выбрано сейчас.
             if case let .disconnected(name, title) = model.resolution {
