@@ -9,10 +9,6 @@ struct NetworkDetailsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
-    private static let locationSettings = URL(
-        string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocationServices"
-    )!
-
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: interface.networkTitle(in: model.network(model.currentNetworkID))).font(.headline)
@@ -75,7 +71,7 @@ struct NetworkDetailsView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 260, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Открыть настройки") { openURL(Self.locationSettings) }
+                Button("Открыть настройки") { openURL(SystemSettings.location) }
             }
         }
     }

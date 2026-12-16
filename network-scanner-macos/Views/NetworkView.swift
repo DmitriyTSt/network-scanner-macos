@@ -6,11 +6,6 @@ import SwiftUI
 struct NetworkView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
-    @State private var confirmsLargeSubnet = false
-
-    private static let localNetworkSettings = URL(
-        string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork"
-    )!
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,12 +21,7 @@ struct NetworkView: View {
         .navigationSubtitle(Text(verbatim: subtitle))
         .toolbar { toolbar }
         .task(id: model.shownNetworkID) { await model.observeShownNetwork() }
-        .alert("Большая подсеть", isPresented: $confirmsLargeSubnet) {
-            Button("Продолжить") { model.startScan() }
-            Button("Отмена", role: .cancel) {}
-        } message: {
-            Text("В подсети \(model.currentInterface?.subnet?.hostCount ?? 0) адресов. Сканирование займёт больше времени и создаст больше трафика. Продолжить?")
-        }
+        .modifier(ScanPromptAlert())
     }
 
     private var title: String {
@@ -53,19 +43,10 @@ struct NetworkView: View {
                     .disabled(model.scan?.cancelRequested == true)
                     .help("Остановить сканирование. Найденные устройства останутся в списке.")
             } else if model.shownInterface != nil {
-                Button("Сканировать сеть", systemImage: "arrow.clockwise", action: scan)
-                    .disabled(model.isBusy)
+                Button("Сканировать сеть", systemImage: "arrow.clockwise", action: model.requestScan)
+                    .disabled(!model.canRequestScan)
                     .help("Найти устройства в сети")
             }
-        }
-    }
-
-    private func scan() {
-        guard let interface = model.currentInterface else { return }
-        if ScanLimits.needsConfirmation(for: interface) {
-            confirmsLargeSubnet = true
-        } else {
-            model.startScan()
         }
     }
 
@@ -111,7 +92,7 @@ struct NetworkView: View {
             VStack(spacing: 0) {
                 if model.displayedScan?.failure == .localNetworkDenied {
                     banner(Text("Нет доступа к локальной сети"), systemImage: "lock.shield") {
-                        Button("Открыть настройки") { openURL(Self.localNetworkSettings) }
+                        Button("Открыть настройки") { openURL(SystemSettings.localNetwork) }
                     }
                 }
                 // Сеть пропала, пока её смотрели: список остаётся на виду.
@@ -141,8 +122,8 @@ struct NetworkView: View {
                 ContentUnavailableView {
                     Label("Сеть ещё не сканировалась", systemImage: "dot.radiowaves.left.and.right")
                 } actions: {
-                    Button("Сканировать сеть", action: scan)
-                        .disabled(model.isBusy)
+                    Button("Сканировать сеть", action: model.requestScan)
+                        .disabled(!model.canRequestScan)
                 }
             }
         case let .disconnected(name, title):
@@ -175,8 +156,8 @@ struct NetworkView: View {
             } description: {
                 Text(verbatim: failure.text)
             } actions: {
-                Button("Сканировать снова", action: scan)
-                    .disabled(model.isBusy)
+                Button("Сканировать снова", action: model.requestScan)
+                    .disabled(!model.canRequestScan)
             }
         }
     }
@@ -188,7 +169,7 @@ struct NetworkView: View {
             Text("Если macOS показала запрос, нажмите «Разрешить». Если запроса нет, включите «Сканер сети» в настройках: «Конфиденциальность и безопасность» → «Локальная сеть». Сканирование начнётся само.")
             Text("Доступ может закрывать и VPN-клиент.")
         } actions: {
-            Button("Открыть настройки") { openURL(Self.localNetworkSettings) }
+            Button("Открыть настройки") { openURL(SystemSettings.localNetwork) }
         }
     }
 
@@ -212,6 +193,39 @@ struct NetworkView: View {
     }
 }
 
+/// Вопрос или объяснение перед сканом: большая подсеть, идущий ping.
+private struct ScanPromptAlert: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: isPresented, presenting: model.scanPrompt) { prompt in
+            switch prompt {
+            case .largeSubnet:
+                Button("Продолжить") { model.startScan() }
+                Button("Отмена", role: .cancel) {}
+            case .busy:
+                Button("Отменить текущую") { model.cancelOperation() }
+                Button("Закрыть", role: .cancel) {}
+            }
+        } message: { prompt in
+            switch prompt {
+            case let .largeSubnet(hostCount):
+                Text("В подсети \(hostCount) адресов. Сканирование займёт больше времени и создаст больше трафика. Продолжить?")
+            case let .busy(operation):
+                Text(verbatim: operation.busyText)
+            }
+        }
+    }
+
+    private var title: LocalizedStringKey {
+        if case .busy = model.scanPrompt { "Сканирование не начато" } else { "Большая подсеть" }
+    }
+
+    private var isPresented: Binding<Bool> {
+        Binding(get: { model.scanPrompt != nil }, set: { if !$0 { model.scanPrompt = nil } })
+    }
+}
+
 /// Короткое сообщение об отмене или ошибке. Само исчезает и больше не появляется.
 private struct NoticeView: View {
     @Environment(AppModel.self) private var model
@@ -219,7 +233,7 @@ private struct NoticeView: View {
     var body: some View {
         ZStack {
             if let notice = model.notice {
-                Text(verbatim: notice.outcome.noticeText)
+                Text(verbatim: notice.text)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(.regularMaterial, in: .capsule)
@@ -228,7 +242,7 @@ private struct NoticeView: View {
                     .onTapGesture { model.notice = nil }
                     .transition(.opacity)
                     .task(id: notice.id) {
-                        try? await Task.sleep(for: .seconds(notice.outcome == .cancelled ? 4 : 8))
+                        try? await Task.sleep(for: .seconds(notice.seconds))
                         if !Task.isCancelled, model.notice == notice { model.notice = nil }
                     }
             }

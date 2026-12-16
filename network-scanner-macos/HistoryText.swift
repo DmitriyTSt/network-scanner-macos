@@ -43,22 +43,27 @@ extension NetworkSummary {
     }
 }
 
-extension ScanRecord {
-    /// Дата и время: «19.11 14:32», с годом — если не текущий.
-    var timeText: String {
-        let date = Date(timeIntervalSince1970: Double(startedAt) / 1000)
-        let sameYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
-        return (sameYear ? Self.shortFormat : Self.fullFormat).string(from: date)
-    }
-
+enum HistoryTime {
     private static let shortFormat = makeFormat("dd.MM HH:mm")
     private static let fullFormat = makeFormat("dd.MM.yyyy HH:mm")
+
+    /// Дата и время: «19.11 14:32», с годом — если не текущий.
+    /// - Parameter time: миллисекунды Unix.
+    static func text(_ time: Int64) -> String {
+        let date = Date(timeIntervalSince1970: Double(time) / 1000)
+        let sameYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+        return (sameYear ? shortFormat : fullFormat).string(from: date)
+    }
 
     private static func makeFormat(_ pattern: String) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.dateFormat = pattern
         return formatter
     }
+}
+
+extension ScanRecord {
+    var timeText: String { HistoryTime.text(startedAt) }
 
     var hint: String {
         status.isPartial

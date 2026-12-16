@@ -41,6 +41,7 @@ public struct DeviceRecord: Hashable, Sendable, Identifiable, Codable {
     /// Последний наблюдавшийся MAC; все известные — в таблице `device_mac`.
     public var mac: MacAddress?
     public var userName: String?
+    /// `DeviceType.rawValue`.
     public var userType: String?
     public var note: String?
     public var firstSeenAt: Int64
@@ -127,4 +128,12 @@ public struct IpHistoryRecord: Hashable, Sendable, Identifiable, Codable {
     public var ip: IPv4Address
     public var firstSeenAt: Int64
     public var lastSeenAt: Int64
+
+    public init(id: Int64, deviceId: Int64, ip: IPv4Address, firstSeenAt: Int64, lastSeenAt: Int64) {
+        self.id = id
+        self.deviceId = deviceId
+        self.ip = ip
+        self.firstSeenAt = firstSeenAt
+        self.lastSeenAt = lastSeenAt
+    }
 }

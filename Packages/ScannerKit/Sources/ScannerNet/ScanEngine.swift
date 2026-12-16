@@ -2,7 +2,7 @@ import Foundation
 import ScannerCore
 import Synchronization
 
-/// Быстрый скан подсети. Один движок живёт всё время работы приложения: он помнит, какие узлы умеют отвечать.
+/// Быстрый скан подсети и ping. Один движок живёт всё время работы приложения: он помнит, какие узлы умеют отвечать.
 public final class ScanEngine: Sendable {
     private let responders = ResponderMemory()
     private let makeTransport: @Sendable (NetworkInterface) throws -> any ScanTransport
@@ -17,7 +17,7 @@ public final class ScanEngine: Sendable {
 
     /// Начинает скан. Правило «одна операция за раз» соблюдает вызывающий.
     public func start(on interface: NetworkInterface) -> ScanSession {
-        ScanSession { [responders, makeTransport] emit in
+        ScanSession(finished: ScanEvent.finished) { [responders, makeTransport] emit in
             if let failure = ScanLimits.failure(for: interface) { throw failure }
             let scan = QuickScan(
                 interface: interface,
@@ -28,24 +28,40 @@ public final class ScanEngine: Sendable {
             try await scan.run()
         }
     }
+
+    /// Начинает ping одного узла: 4 пакета с интервалом 1 с.
+    public func startPing(to address: IPv4Address, on interface: NetworkInterface) -> PingSession {
+        PingSession(finished: PingEvent.finished) { [makeTransport] emit in
+            try await Ping(address: address, transport: try makeTransport(interface), emit: emit).run()
+        }
+    }
 }
 
-/// Идущий скан.
+public typealias ScanSession = OperationSession<ScanEvent>
+public typealias PingSession = OperationSession<PingEvent>
+
+/// То, что можно остановить, не зная вида операции.
+public protocol RunningOperation: AnyObject, Sendable {
+    func cancel()
+    /// Прерывает операцию по внешней причине: сон Mac, смена сети.
+    func interrupt(_ failure: ScanFailure)
+}
+
+/// Идущая операция: скан или ping.
 ///
 /// Отменяется сама работа, а не чтение событий: если отменить задачу, читающую `AsyncStream`,
 /// поток закроется раньше, чем придёт завершающее событие.
-public final class ScanSession: Sendable {
-    public let events: AsyncStream<ScanEvent>
+public final class OperationSession<Event: Sendable>: RunningOperation {
+    public let events: AsyncStream<Event>
 
     private let task: Task<Void, Never>
     private let interruption: Interruption
 
-    private final class Interruption: Sendable {
-        let failure = Mutex<ScanFailure?>(nil)
-    }
-
-    init(_ work: @escaping @Sendable (_ emit: @escaping (ScanEvent) -> Void) async throws -> Void) {
-        let (events, continuation) = AsyncStream<ScanEvent>.makeStream()
+    init(
+        finished: @escaping @Sendable (ScanOutcome) -> Event,
+        _ work: @escaping @Sendable (_ emit: @escaping (Event) -> Void) async throws -> Void
+    ) {
+        let (events, continuation) = AsyncStream<Event>.makeStream()
         let interruption = Interruption()
         self.events = events
         self.interruption = interruption
@@ -61,18 +77,21 @@ public final class ScanSession: Sendable {
             } catch {
                 outcome = .failed(.internalError)
             }
-            continuation.yield(.finished(outcome))
+            continuation.yield(finished(outcome))
             continuation.finish()
         }
     }
 
     public func cancel() { task.cancel() }
 
-    /// Прерывает скан по внешней причине: сон Mac, смена сети.
     public func interrupt(_ failure: ScanFailure) {
         interruption.failure.withLock { $0 = $0 ?? failure }
         task.cancel()
     }
+}
+
+private final class Interruption: Sendable {
+    let failure = Mutex<ScanFailure?>(nil)
 }
 
 /// Узлы, которые хоть раз ответили сами, а не только на ARP.

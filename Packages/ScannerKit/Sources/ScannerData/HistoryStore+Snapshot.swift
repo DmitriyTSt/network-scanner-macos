@@ -38,6 +38,40 @@ public struct NetworkSnapshot: Hashable, Sendable {
     public let items: [DeviceItem]
 
     public var foundCount: Int { items.count(where: \.isActive) }
+
+    public func item(_ id: Int64?) -> DeviceItem? { items.first { $0.id == id } }
+
+    /// Возможно, то же устройство под прежним случайным MAC.
+    public func mergeSuggestion(for item: DeviceItem) -> DeviceItem? {
+        guard let lastScan else { return nil }
+        let suggestion = HistoryMerger.mergeSuggestion(
+            for: item.device, among: items.map(\.device), lastScanId: lastScan.id,
+            foundInLast: Set(items.filter(\.isActive).map(\.id))
+        )
+        return self.item(suggestion?.id)
+    }
+
+    /// С кем можно объединить, по возрастанию IP.
+    public func mergeCandidates(for item: DeviceItem, seenTogether: Set<Int64>) -> [DeviceItem] {
+        let ids = Set(
+            HistoryMerger.mergeCandidates(for: item.device, among: items.map(\.device), seenTogether: seenTogether).map(\.id)
+        )
+        return items.filter { ids.contains($0.id) }
+            .sorted { ($0.device.currentIp, $0.id) < ($1.device.currentIp, $1.id) }
+    }
+}
+
+/// То, что нужно только открытой карточке.
+public struct DeviceDetails: Hashable, Sendable {
+    public let deviceId: Int64
+    /// Периоды с одним IP склеены, новые сверху.
+    public let ipHistory: [IpHistoryRecord]
+    /// MAC устройства, кроме текущего: появляются после объединения.
+    public let oldMacs: [MacAddress]
+    /// Устройства, хотя бы раз найденные в одном скане с этим, включая его самого.
+    public let seenTogether: Set<Int64>
+    /// Время отклика, мс, из последнего скана, где устройство найдено.
+    public let rtt: Double?
 }
 
 extension HistoryStore {
@@ -52,6 +86,32 @@ extension HistoryStore {
             .removeDuplicates()
             .map { [vendors] in $0?.snapshot(vendors: vendors) }
             .values(in: writer)
+    }
+
+    /// Сведения для карточки. `nil`, если устройства больше нет: удалено или объединено с другим.
+    public func details(of deviceId: Int64) -> some AsyncSequence<DeviceDetails?, any Error> {
+        ValueObservation.tracking { try Self.fetchDetails($0, deviceId: deviceId) }.removeDuplicates().values(in: writer)
+    }
+
+    static func fetchDetails(_ db: Database, deviceId: Int64) throws -> DeviceDetails? {
+        guard let device = try device(db, id: deviceId) else { return nil }
+        let periods = try IpHistoryRecord.fetchAll(
+            db, sql: "SELECT * FROM ip_history WHERE deviceId = ?", arguments: [deviceId]
+        )
+        let macs = try MacAddress.fetchAll(
+            db, sql: "SELECT mac FROM device_mac WHERE deviceId = ? ORDER BY mac", arguments: [deviceId]
+        )
+        // Адресов в скане может быть несколько: показываемый важнее.
+        let rtt = try Optional<Double>.fetchOne(db, sql: """
+            SELECT rttMs FROM observation WHERE deviceId = ? ORDER BY scanId DESC, ip = ? DESC LIMIT 1
+            """, arguments: [deviceId, device.currentIp])
+        return DeviceDetails(
+            deviceId: deviceId,
+            ipHistory: HistoryMerger.collapseIpHistory(periods),
+            oldMacs: macs.filter { $0 != device.mac },
+            seenTogether: try seenTogether(db, deviceId: deviceId),
+            rtt: rtt ?? nil
+        )
     }
 
     static func fetchSummaries(_ db: Database) throws -> [NetworkSummary] {

@@ -69,4 +69,66 @@ public enum HistoryMerger {
     public static func currentIps(of device: DeviceRecord, observed: [IPv4Address]) -> [IPv4Address] {
         [device.currentIp] + Set(observed).subtracting([device.currentIp]).sorted()
     }
+
+    // MARK: - Объединение
+
+    /// Объединение двух записей одного физического устройства (смена случайного MAC).
+    /// Остаётся более старая, то есть раньше впервые увиденная. Её пользовательские поля важнее,
+    /// пустые дополняются из второй. Текущие IP и MAC берутся у записи, увиденной позже.
+    public static func merge(_ a: DeviceRecord, _ b: DeviceRecord) -> (keep: DeviceRecord, gone: DeviceRecord) {
+        precondition(a.networkId == b.networkId, "Устройства разных сетей")
+        let (older, gone) = (a.firstSeenAt, a.id) <= (b.firstSeenAt, b.id) ? (a, b) : (b, a)
+        let latest = gone.lastSeenAt > older.lastSeenAt ? gone : older
+        var keep = older
+        keep.currentIp = latest.currentIp
+        keep.mac = latest.mac ?? older.mac ?? gone.mac
+        keep.userName = nonBlank(older.userName) ?? nonBlank(gone.userName)
+        keep.userType = older.userType ?? gone.userType
+        keep.note = nonBlank(older.note) ?? nonBlank(gone.note)
+        keep.firstSeenAt = min(older.firstSeenAt, gone.firstSeenAt)
+        keep.lastSeenAt = max(older.lastSeenAt, gone.lastSeenAt)
+        return (keep, gone)
+    }
+
+    /// Подсказка «возможно, это то же устройство»: у `device` случайный MAC и оно впервые появилось
+    /// в последнем скане, а другое устройство со случайным MAC и тем же IP в этом скане не найдено.
+    /// Только подсказка: объединяет пользователь.
+    public static func mergeSuggestion(
+        for device: DeviceRecord, among devices: [DeviceRecord], lastScanId: Int64, foundInLast: Set<Int64>
+    ) -> DeviceRecord? {
+        guard device.mac?.isRandom == true, device.firstScanId == lastScanId, foundInLast.contains(device.id) else {
+            return nil
+        }
+        return devices
+            .filter {
+                $0.id != device.id && !foundInLast.contains($0.id) && $0.currentIp == device.currentIp
+                    && $0.mac?.isRandom == true
+            }
+            .max { $0.lastSeenAt < $1.lastSeenAt }
+    }
+
+    /// С кем можно объединить: устройства сети, ни разу не встречавшиеся в одном скане с `device`.
+    public static func mergeCandidates(
+        for device: DeviceRecord, among devices: [DeviceRecord], seenTogether: Set<Int64>
+    ) -> [DeviceRecord] {
+        devices.filter { $0.id != device.id && !seenTogether.contains($0.id) }
+    }
+
+    /// Подряд идущие периоды с одним IP склеиваются: после объединения записей они дублируются.
+    /// Новые сверху. A → B → A остаётся тремя строками.
+    public static func collapseIpHistory(_ periods: [IpHistoryRecord]) -> [IpHistoryRecord] {
+        var result: [IpHistoryRecord] = []
+        for period in periods.sorted(by: { ($0.firstSeenAt, $0.id) < ($1.firstSeenAt, $1.id) }) {
+            if let last = result.last, last.ip == period.ip {
+                result[result.count - 1].lastSeenAt = max(last.lastSeenAt, period.lastSeenAt)
+            } else {
+                result.append(period)
+            }
+        }
+        return result.reversed()
+    }
+
+    private static func nonBlank(_ text: String?) -> String? {
+        text.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 }
+    }
 }

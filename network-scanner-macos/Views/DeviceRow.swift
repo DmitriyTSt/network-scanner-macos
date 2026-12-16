@@ -32,13 +32,7 @@ struct DeviceRow: View {
                             .help("Сколько ещё адресов у этого устройства")
                     }
                     if isNew {
-                        Text(verbatim: "new")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(.tint, in: .capsule)
-                            .help("Впервые найдено в последнем скане")
+                        NewBadge()
                     }
                 }
                 Text(verbatim: macText)
@@ -64,5 +58,22 @@ struct DeviceRow: View {
     private var macText: String {
         guard let mac else { return String(localized: "MAC неизвестен") }
         return mac.isRandom ? "\(mac) (r)" : mac.description
+    }
+}
+
+/// Метка «new».
+struct NewBadge: View {
+    /// На выбранной строке фон того же цвета, что и метка, поэтому цвета меняются местами.
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        let isInverted = prominence == .increased
+        Text(verbatim: "new")
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(isInverted ? Color.accentColor : .white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(isInverted ? .white : Color.accentColor, in: .capsule)
+            .help("Впервые найдено в последнем скане")
     }
 }

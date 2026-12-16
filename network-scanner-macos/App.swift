@@ -19,6 +19,28 @@ struct ScannerApp: App {
                 }
                 .keyboardShortcut("i", modifiers: [.option, .command])
             }
+            ScanCommands(model: model)
+        }
+    }
+}
+
+/// Меню «Сеть». Полный скан появится на этапе 5.
+private struct ScanCommands: Commands {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandMenu("Сеть") {
+            Button("Быстрый скан") {
+                // Окно могли закрыть, а ход скана и вопросы к пользователю видны только в нём.
+                openWindow(id: "main")
+                model.requestScan()
+            }
+            .keyboardShortcut("r")
+            .disabled(!model.canRequestScan)
+            Button("Остановить") { model.cancelOperation() }
+                .keyboardShortcut(".")
+                .disabled(!model.isBusy)
         }
     }
 }

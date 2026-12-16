@@ -87,6 +87,61 @@ public final class HistoryStore: Sendable {
         return network.id
     }
 
+    // MARK: - Действия с устройством
+
+    /// Имя, тип и заметка. Пустая строка означает «не задано».
+    public func saveUserFields(of deviceId: Int64, name: String?, type: DeviceType?, note: String?) async throws {
+        func cleaned(_ text: String?) -> String? {
+            let text = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return text.isEmpty ? nil : text
+        }
+        try await writer.write { [name = cleaned(name), note = cleaned(note)] db in
+            try db.execute(
+                sql: "UPDATE device SET userName = ?, userType = ?, note = ? WHERE id = ?",
+                arguments: [name, type?.rawValue, note, deviceId]
+            )
+        }
+    }
+
+    /// Объединяет две записи и возвращает номер оставшейся.
+    ///
+    /// `nil`, если объединять нельзя: записи уже нет, или оба устройства встретились в одном скане.
+    /// Второе проверяется здесь, а не только в списке выбора: скан мог найти их, пока пользователь решал.
+    public func merge(_ aId: Int64, _ bId: Int64) async throws -> Int64? {
+        try await writer.write { db in
+            guard aId != bId, let a = try Self.device(db, id: aId), let b = try Self.device(db, id: bId),
+                  a.networkId == b.networkId, try !Self.seenTogether(db, deviceId: aId).contains(bId)
+            else { return nil }
+            let (keep, gone) = HistoryMerger.merge(a, b)
+            try Self.moveAll(db, from: gone.id, to: keep.id)
+            try db.execute(sql: "DELETE FROM device WHERE id = ?", arguments: [gone.id])
+            try db.execute(
+                sql: """
+                    UPDATE device SET currentIp = ?, mac = ?, userName = ?, userType = ?, note = ?,
+                        firstSeenAt = ?, lastSeenAt = ?
+                    WHERE id = ?
+                    """,
+                arguments: [
+                    keep.currentIp, keep.mac, keep.userName, keep.userType, keep.note,
+                    keep.firstSeenAt, keep.lastSeenAt, keep.id,
+                ]
+            )
+            return keep.id
+        }
+    }
+
+    static func device(_ db: Database, id: Int64) throws -> DeviceRecord? {
+        try DeviceRecord.fetchOne(db, sql: "SELECT * FROM device WHERE id = ?", arguments: [id])
+    }
+
+    /// Устройства, хотя бы раз найденные в одном скане с этим, включая его самого.
+    static func seenTogether(_ db: Database, deviceId: Int64) throws -> Set<Int64> {
+        try Int64.fetchSet(db, sql: """
+            SELECT DISTINCT o2.deviceId FROM observation o1 JOIN observation o2 ON o2.scanId = o1.scanId
+            WHERE o1.deviceId = ?
+            """, arguments: [deviceId])
+    }
+
     // MARK: - Сканы
 
     func startScan(

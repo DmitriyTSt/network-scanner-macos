@@ -1,7 +1,7 @@
 import Foundation
 import ScannerCore
 
-/// Тексты о ходе и итоге скана.
+/// Тексты о ходе и итоге скана и ping.
 extension ScanState {
     /// «ARP-обнаружение: 120 из 254 · найдено: 4», «Найдено устройств: 12».
     var subtitle: String {
@@ -48,5 +48,36 @@ extension ScanOutcome {
         case .cancelled: String(localized: "Сканирование отменено. Список неполный.")
         case let .failed(failure): String(localized: "Сканирование прервано: \(failure.text)")
         }
+    }
+}
+
+extension AppModel.Operation {
+    /// «Идёт другая операция: ping 192.168.1.5»
+    var busyTitle: String {
+        switch self {
+        case let .scan(network): String(localized: "Идёт другая операция: сканирование сети «\(network)»")
+        case let .ping(address): String(localized: "Идёт другая операция: ping \(address.description)")
+        }
+    }
+
+    var busyText: String { String(localized: "\(busyTitle). Дождитесь завершения или отмените.") }
+}
+
+extension PingSample {
+    /// «#1: 4,2 мс», «#2: нет ответа»
+    var text: String {
+        if let rtt { String(localized: "#\(number): \(rtt.millisecondsText)") } else { String(localized: "#\(number): нет ответа") }
+    }
+}
+
+extension PingSummary {
+    /// «Ответов: 3/4 · потери: 25%»
+    var text: String { String(localized: "Ответов: \(received)/\(sent) · потери: \(lossPercent)%") }
+}
+
+extension Double {
+    /// «4,2 мс»
+    var millisecondsText: String {
+        String(localized: "\(formatted(.number.precision(.fractionLength(1)))) мс")
     }
 }

@@ -35,7 +35,9 @@ struct DeviceListView: View {
     }
 
     var body: some View {
-        List {
+        @Bindable var model = model
+
+        List(selection: $model.selectedDeviceID) {
             ForEach(rows) { row in
                 switch row {
                 case let .thisMac(interface):
@@ -47,9 +49,10 @@ struct DeviceListView: View {
                         vendor: model.ownVendor
                     )
                     .listRowBackground(Color.accentColor.opacity(0.15))
+                    .selectionDisabled()
                 case let .device(item):
                     DeviceRow(
-                        symbol: "questionmark.circle",
+                        symbol: item.symbolName,
                         address: item.device.currentIp,
                         extraIps: item.extraIps,
                         isNew: item.presence == .new,
@@ -58,6 +61,8 @@ struct DeviceListView: View {
                         vendor: item.vendor,
                         isDimmed: !item.isActive
                     )
+                    .tag(item.id)
+                    .contextMenu { menu(for: item) }
                 }
             }
             if let snapshot {
@@ -70,9 +75,24 @@ struct DeviceListView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .listRowSeparator(.hidden)
+                .selectionDisabled()
                 .padding(.vertical, 4)
             }
         }
         .listStyle(.inset)
+    }
+
+    @ViewBuilder private func menu(for item: DeviceItem) -> some View {
+        Button("Скопировать IP") { copy(item.device.currentIp.description) }
+        if let mac = item.device.mac {
+            Button("Скопировать MAC") { copy(mac.description) }
+        }
+        Divider()
+        Button("Изменить…") { model.editedDevice = item }
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 }

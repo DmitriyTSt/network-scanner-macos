@@ -24,6 +24,9 @@ final class AppModel {
     /// Сеть этого скана в истории. `nil`, пока скан не начался.
     private(set) var scanNetworkID: Int64?
 
+    /// Идущий или последний ping открытой карточки.
+    private(set) var ping: PingState?
+
     /// Сети из истории, начиная с последней сканированной. `nil`, пока не прочитаны.
     private(set) var networks: [NetworkSummary]?
 
@@ -35,6 +38,14 @@ final class AppModel {
         case current
         case network(Int64)
     }
+
+    /// Устройство, карточка которого открыта. Уход с карточки отменяет ping и убирает его результат.
+    var selectedDeviceID: Int64? {
+        didSet { if oldValue != selectedDeviceID { dismissPing() } }
+    }
+
+    /// Устройство, данные которого меняет пользователь.
+    var editedDevice: DeviceItem?
 
     private(set) var historyProblem: HistoryProblem?
 
@@ -52,16 +63,26 @@ final class AppModel {
 
     struct Notice: Identifiable, Equatable {
         let id = UUID()
-        let outcome: ScanOutcome
+        let text: String
+        var seconds = 8
     }
 
+    /// Почему скан не начался сразу.
+    var scanPrompt: ScanPrompt?
+
+    enum ScanPrompt {
+        case largeSubnet(hostCount: Int)
+        case busy(Operation)
+    }
+
+    private var details: DeviceDetails?
     private var snapshot: NetworkSnapshot?
     /// Остаётся на виду, если сеть пропала, пока её смотрят.
     private var lastCurrentNetworkID: Int64?
 
     @ObservationIgnored private let history: HistoryStore
     @ObservationIgnored private let engine = ScanEngine()
-    @ObservationIgnored private var session: ScanSession?
+    @ObservationIgnored private var running: (session: any RunningOperation, interface: NetworkInterface)?
     @ObservationIgnored private var accessWait: Task<Void, Never>?
 
     @ObservationIgnored private let monitor = NetworkMonitor()
@@ -104,7 +125,7 @@ final class AppModel {
         }
         Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.willSleepNotification).map({ _ in () }) {
-                self?.session?.interrupt(.networkLost)
+                self?.running?.session.interrupt(.networkLost)
             }
         }
     }
@@ -168,6 +189,7 @@ final class AppModel {
     }
 
     func select(_ item: SidebarItem) {
+        if item != sidebarItem { selectedDeviceID = nil }
         sidebarItem = item
         showCurrentInItsPlace()
     }
@@ -190,7 +212,7 @@ final class AppModel {
 
     /// Сеть нельзя удалить, пока её сканируют.
     func canDelete(_ network: NetworkRecord) -> Bool {
-        !isBusy || (scanNetworkID ?? currentNetworkID) != network.id
+        !isScanning || (scanNetworkID ?? currentNetworkID) != network.id
     }
 
     func delete(_ network: NetworkRecord) {
@@ -200,6 +222,7 @@ final class AppModel {
             scanNetworkID = nil
         }
         if lastCurrentNetworkID == network.id { lastCurrentNetworkID = nil }
+        if shownNetworkID == network.id { selectedDeviceID = nil }
         if sidebarItem == .network(network.id) { sidebarItem = .current }
         changeHistory { try await $0.deleteNetwork(network.id) }
     }
@@ -254,10 +277,83 @@ final class AppModel {
         OuiDatabase.standard.vendor(of: mac)
     }
 
+    // MARK: - Устройство
+
+    /// `nil`, если устройство не выбрано, его нет в показанной сети или его запись объединена с другой.
+    var selectedItem: DeviceItem? { shownSnapshot?.item(selectedDeviceID) }
+
+    /// `nil`, пока сведения не прочитаны.
+    var selectedDetails: DeviceDetails? {
+        details?.deviceId == selectedDeviceID ? details : nil
+    }
+
+    /// Следит за сведениями для открытой карточки, пока вызвавшая задача не отменена.
+    func observeSelectedDevice() async {
+        guard let selectedDeviceID else { return }
+        do {
+            for try await value in history.details(of: selectedDeviceID) where !Task.isCancelled {
+                details = value
+            }
+        } catch where !Task.isCancelled {
+            historyProblem = .unavailable
+        } catch {}
+    }
+
+    func save(_ item: DeviceItem, name: String, type: DeviceType?, note: String) {
+        changeHistory { try await $0.saveUserFields(of: item.id, name: name, type: type, note: note) }
+    }
+
+    /// Объединяет записи и открывает карточку оставшейся.
+    func merge(_ item: DeviceItem, with other: DeviceItem) {
+        let selected = selectedDeviceID
+        Task {
+            do {
+                guard let survivor = try await history.merge(item.id, other.id) else {
+                    notice = Notice(text: String(localized: "Записи не объединены: устройства найдены в одном скане или одной из записей уже нет."))
+                    return
+                }
+                // Пока записи объединялись, пользователь мог открыть другое устройство.
+                if selectedDeviceID == nil || selectedDeviceID == selected { selectedDeviceID = survivor }
+            } catch {
+                historyWriteFailed()
+            }
+        }
+    }
+
     // MARK: - Операция
 
-    /// Идёт длительная операция. Другую в это время начать нельзя.
-    var isBusy: Bool { scan?.isRunning == true }
+    /// Длительная операция. Одновременно идёт не больше одной.
+    enum Operation: Hashable {
+        case scan(network: String)
+        case ping(IPv4Address)
+    }
+
+    /// Чем занято приложение. `nil` — свободно.
+    var operation: Operation? {
+        if let scan, scan.isRunning { return .scan(network: scan.interface.networkTitle(in: network(scanNetworkID))) }
+        if let ping, ping.isRunning { return .ping(ping.address) }
+        return nil
+    }
+
+    /// Другую операцию в это время начать нельзя.
+    var isBusy: Bool { operation != nil }
+
+    var isScanning: Bool { scan?.isRunning == true }
+
+    /// Показанную сеть можно сканировать. Если мешает ping, `requestScan` это объяснит.
+    var canRequestScan: Bool { shownInterface != nil && !isScanning }
+
+    /// Скан по просьбе пользователя: сначала то, о чём нужно спросить или предупредить.
+    func requestScan() {
+        guard canRequestScan, let interface = currentInterface else { return }
+        if let operation {
+            scanPrompt = .busy(operation)
+        } else if ScanLimits.needsConfirmation(for: interface) {
+            scanPrompt = .largeSubnet(hostCount: interface.subnet?.hostCount ?? 0)
+        } else {
+            startScan()
+        }
+    }
 
     /// Скан этого запуска, если он относится к показанной сети.
     var displayedScan: ScanState? {
@@ -275,33 +371,60 @@ final class AppModel {
         scanNetworkID = nil
 
         let recorder = ScanRecorder(store: history)
-        let session = engine.start(on: interface)
-        self.session = session
-        // App Nap и сон по бездействию не должны прервать скан.
-        let activity = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled],
-            reason: "Network scan"
-        )
-        Task {
-            for await event in session.events {
-                // Сначала история: к концу скана в ней уже всё найденное.
-                do { try await recorder.record(event) } catch { historyWriteFailed() }
-                if scanNetworkID == nil { scanNetworkID = await recorder.networkId }
-                scan?.apply(event)
-                if case let .finished(outcome) = event { scanFinished(outcome) }
-            }
-            ProcessInfo.processInfo.endActivity(activity)
+        run(engine.start(on: interface), on: interface, reason: "Network scan") { [self] event in
+            // Сначала история: к концу скана в ней уже всё найденное.
+            do { try await recorder.record(event) } catch { historyWriteFailed() }
+            if scanNetworkID == nil { scanNetworkID = await recorder.networkId }
+            scan?.apply(event)
+            if case let .finished(outcome) = event { scanFinished(outcome) }
         }
     }
 
+    /// Ping устройства из открытой карточки.
+    func startPing() {
+        guard !isBusy, let interface = shownInterface, let device = selectedItem?.device else { return }
+        ping = PingState(deviceId: device.id, address: device.currentIp)
+        let session = engine.startPing(to: device.currentIp, on: interface)
+        run(session, on: interface, reason: "Ping") { [self] event in
+            // Карточку могли закрыть и начать уже другую операцию.
+            guard running?.session === session else { return }
+            ping?.apply(event)
+            if case .finished = event, case .busy = scanPrompt { scanPrompt = nil }
+        }
+    }
+
+    private func dismissPing() {
+        if ping?.isRunning == true { running?.session.cancel() }
+        ping = nil
+        if case .busy = scanPrompt { scanPrompt = nil }
+    }
+
+    /// Карточку скрыли: результат ping больше не виден.
+    func cardHidden() { dismissPing() }
+
     func cancelOperation() {
         guard isBusy else { return }
-        scan?.cancelRequested = true
-        session?.cancel()
+        if isScanning { scan?.cancelRequested = true } else { ping?.cancelRequested = true }
+        running?.session.cancel()
+    }
+
+    /// Передаёт события по порядку. App Nap и сон по бездействию операцию не прервут.
+    private func run<Event>(
+        _ session: OperationSession<Event>, on interface: NetworkInterface, reason: String,
+        handle: @escaping (Event) async -> Void
+    ) {
+        running = (session, interface)
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: reason
+        )
+        Task {
+            for await event in session.events { await handle(event) }
+            ProcessInfo.processInfo.endActivity(activity)
+            if running?.session === session { running = nil }
+        }
     }
 
     private func scanFinished(_ outcome: ScanOutcome) {
-        session = nil
         guard let scan else { return }
         if outcome == .failed(.localNetworkDenied) { startWhenAllowed(scan.interface) }
         switch outcome {
@@ -309,10 +432,12 @@ final class AppModel {
             // О запрете говорит плашка или отдельное состояние.
             break
         case .cancelled:
-            notice = Notice(outcome: outcome)
+            notice = Notice(text: outcome.noticeText, seconds: 4)
         case .failed:
             // Если показывать нечего, причина видна на месте списка.
-            if scan.foundCount > 0 || shownSnapshot?.items.isEmpty == false { notice = Notice(outcome: outcome) }
+            if scan.foundCount > 0 || shownSnapshot?.items.isEmpty == false {
+                notice = Notice(text: outcome.noticeText)
+            }
         }
     }
 
@@ -320,12 +445,14 @@ final class AppModel {
     /// После согласия начинается скан, который пользователь уже просил.
     private func startWhenAllowed(_ interface: NetworkInterface) {
         accessWait = Task {
-            repeat {
+            while true {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, currentInterface?.isSameNetwork(as: interface) == true else { return }
-            } while await !Self.isAllowed(on: interface)
-            guard !Task.isCancelled else { return }
-            startScan()
+                let allowed = await Self.isAllowed(on: interface)
+                guard !Task.isCancelled else { return }
+                // Идущий ping закончится сам, тогда и начнётся скан.
+                if allowed, !isBusy { return startScan() }
+            }
         }
     }
 
@@ -334,8 +461,8 @@ final class AppModel {
     }
 
     private func stopIfNetworkChanged() {
-        guard isBusy, let scan, currentInterface?.isSameNetwork(as: scan.interface) != true else { return }
-        session?.interrupt(.networkLost)
+        guard let running, currentInterface?.isSameNetwork(as: running.interface) != true else { return }
+        running.session.interrupt(.networkLost)
     }
 
     // MARK: - Сведения о сети

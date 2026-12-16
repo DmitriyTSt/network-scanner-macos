@@ -1,7 +1,7 @@
 import ScannerCore
 import Testing
 
-/// Перенос `HistoryMergerTest.kt`. Тесты объединения придут вместе с ним на этапе 4.
+/// Перенос `HistoryMergerTest.kt`.
 struct HistoryMergerTests {
     private let mac = MacAddress("aa:bb:cc:00:00:01")!
 
@@ -80,6 +80,76 @@ struct HistoryMergerTests {
         let observed = ["192.168.0.155", "192.168.0.6", "192.168.0.20", "192.168.0.155"].map(ip)
         #expect(HistoryMerger.currentIps(of: item, observed: observed) == ["192.168.0.6", "192.168.0.20", "192.168.0.155"].map(ip))
         #expect(HistoryMerger.currentIps(of: item, observed: []) == [ip("192.168.0.6")])
+    }
+
+    // MARK: - Объединение
+
+    private func record(
+        _ id: Int64, _ mac: String?, ip text: String, firstScan: Int64 = 1, firstSeen: Int64 = 100, lastSeen: Int64? = nil,
+        name: String? = nil, type: String? = nil, note: String? = nil
+    ) -> DeviceRecord {
+        DeviceRecord(
+            id: id, networkId: 1, currentIp: ip(text), mac: mac.flatMap { MacAddress($0) }, userName: name, userType: type,
+            note: note, firstSeenAt: firstSeen, lastSeenAt: lastSeen ?? firstSeen, firstScanId: firstScan
+        )
+    }
+
+    @Test func mergeKeepsOlderRecordAndFillsBlanks() {
+        let older = record(
+            1, "da:11:00:00:00:01", ip: "192.168.1.77", firstSeen: 100, lastSeen: 300, name: "Телефон", type: "PHONE", note: "  "
+        )
+        let newer = record(
+            2, "6e:42:00:00:00:02", ip: "192.168.1.78", firstScan: 5, firstSeen: 900, name: "другое", type: "TV", note: "заметка"
+        )
+        for (keep, gone) in [HistoryMerger.merge(newer, older), HistoryMerger.merge(older, newer)] {
+            #expect(keep.id == 1 && gone.id == 2)
+            #expect(keep.userName == "Телефон" && keep.userType == "PHONE" && keep.note == "заметка")
+            #expect(keep.firstSeenAt == 100 && keep.lastSeenAt == 900 && keep.firstScanId == 1)
+            // Текущие IP и MAC — у записи, увиденной позже.
+            #expect(keep.currentIp == ip("192.168.1.78") && keep.mac == newer.mac)
+        }
+    }
+
+    @Test func mergeKeepsKnownMac() {
+        let older = record(1, "da:11:00:00:00:01", ip: "192.168.1.77")
+        let newer = record(2, nil, ip: "192.168.1.78", firstSeen: 900)
+        #expect(HistoryMerger.merge(older, newer).keep.mac == older.mac)
+    }
+
+    @Test func suggestionBySameIpForRandomMacs() {
+        let lost = record(1, "da:11:00:00:00:01", ip: "192.168.1.77", lastSeen: 300)
+        let appeared = record(2, "6e:42:00:00:00:02", ip: "192.168.1.77", firstScan: 5, firstSeen: 900)
+        var other = record(3, "60:01:94:00:00:03", ip: "192.168.1.77")
+        let all = [lost, appeared, other]
+        func suggestion(_ device: DeviceRecord, scan: Int64, found: Set<Int64>) -> DeviceRecord? {
+            HistoryMerger.mergeSuggestion(for: device, among: all, lastScanId: scan, foundInLast: found)
+        }
+        #expect(suggestion(appeared, scan: 5, found: [2]) == lost)
+        // Старое устройство тоже найдено в этом скане — это не оно.
+        #expect(suggestion(appeared, scan: 5, found: [1, 2]) == nil)
+        // Не новое — подсказки нет.
+        #expect(suggestion(appeared, scan: 6, found: [2]) == nil)
+        // Обычный MAC — подсказки нет.
+        other.firstScanId = 5
+        #expect(suggestion(other, scan: 5, found: [3]) == nil)
+    }
+
+    @Test func mergeCandidatesExcludeDevicesSeenTogether() {
+        let devices = (1...3).map { record(Int64($0), nil, ip: "192.168.1.\($0)") }
+        #expect(HistoryMerger.mergeCandidates(for: devices[0], among: devices, seenTogether: [1, 3]) == [devices[1]])
+    }
+
+    @Test func adjacentIpPeriodsCollapse() {
+        func period(_ id: Int64, _ last: Int, _ from: Int64, _ to: Int64) -> IpHistoryRecord {
+            IpHistoryRecord(id: id, deviceId: 1, ip: ip("192.168.1.\(last)"), firstSeenAt: from, lastSeenAt: to)
+        }
+        // После объединения периоды одного IP идут подряд и могут пересекаться.
+        let merged = HistoryMerger.collapseIpHistory([period(4, 7, 250, 300), period(1, 7, 100, 400), period(2, 8, 500, 600)])
+        #expect(merged == [period(2, 8, 500, 600), period(1, 7, 100, 400)])
+        // A → B → A остаётся тремя строками.
+        let back = HistoryMerger.collapseIpHistory([period(1, 7, 100, 200), period(2, 8, 300, 400), period(3, 7, 500, 600)])
+        #expect(back.map(\.id) == [3, 2, 1])
+        #expect(HistoryMerger.collapseIpHistory([]).isEmpty)
     }
 }
 

@@ -16,7 +16,6 @@ enum ScanTiming {
     static let progressPeriod = 0.3
     /// Сколько ждать, пока освободится очередь отправки, прежде чем пропустить адрес.
     static let busyLimit = 2.0
-    static let accessAttempts = 3
     /// Сколько ждать MAC шлюза, если система его не знает.
     static let gatewayWait = 1.0
 }
@@ -60,7 +59,7 @@ final class QuickScan {
 
     func run() async throws {
         guard let subnet = interface.subnet else { throw ScanFailure.subnetUnsupported }
-        try await checkAccess()
+        try await transport.checkAccess()
         own = transport.ownAddresses().union([interface.address])
         interface.gatewayMAC = try await gatewayMAC()
         emit(.started(interface))
@@ -80,20 +79,6 @@ final class QuickScan {
             try await pass(missing, stage: .discoveryRetry)
         }
         try await measureRTT()
-    }
-
-    /// Первое обращение к сети показывает системный диалог. До согласия скан не начинается:
-    /// иначе он закончился бы пустым списком.
-    private func checkAccess() async throws {
-        for attempt in 1...ScanTiming.accessAttempts {
-            try Task.checkCancellation()
-            switch transport.linkStatus() {
-            case .ready: return
-            case .lost: throw ScanFailure.networkLost
-            case .denied where attempt == ScanTiming.accessAttempts: throw ScanFailure.localNetworkDenied
-            case .denied: await transport.sleep(0.3)
-            }
-        }
     }
 
     /// По MAC шлюза сеть узнаётся в истории (docs/requirements.md §4), поэтому он нужен до начала скана.
@@ -175,11 +160,7 @@ final class QuickScan {
         let now = transport.now
         if now >= nextLinkCheck {
             nextLinkCheck = now + ScanTiming.linkPeriod
-            switch transport.linkStatus() {
-            case .ready: break
-            case .denied: throw ScanFailure.localNetworkDenied
-            case .lost: throw ScanFailure.networkLost
-            }
+            try transport.checkLink()
         }
         if now >= nextTableRead {
             nextTableRead = now + ScanTiming.tablePeriod

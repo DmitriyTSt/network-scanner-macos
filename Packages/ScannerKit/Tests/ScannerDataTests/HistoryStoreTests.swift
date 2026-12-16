@@ -230,6 +230,102 @@ struct HistoryStoreTests {
         #expect(try await run(Scan(hosts: [])).networkId == 3)
     }
 
+    // MARK: - Действия с устройством
+
+    private func details(_ deviceId: Int64) async throws -> DeviceDetails? {
+        try await store.writer.read { try HistoryStore.fetchDetails($0, deviceId: deviceId) }
+    }
+
+    @Test func userFieldsSurviveScanAndCanBeCleared() async throws {
+        try await run(Scan(hosts: [(ip(5), mac(5))]))
+        try await store.saveUserFields(of: 1, name: "  Телевизор ", type: .tv, note: "в гостиной\n")
+        try await run(Scan(hosts: [(ip(6), mac(5))]))
+        let device = try #require(try await snapshot().items.first?.device)
+        #expect(device.userName == "Телевизор" && device.deviceType == .tv && device.note == "в гостиной")
+        #expect(device.currentIp == ip(6))
+
+        try await store.saveUserFields(of: 1, name: " ", type: nil, note: "")
+        let cleared = try #require(try await snapshot().items.first?.device)
+        #expect(cleared.userName == nil && cleared.userType == nil && cleared.note == nil)
+    }
+
+    /// Телефон сменил случайный MAC: старая запись 1, новая 2.
+    private func changeRandomMac() async throws {
+        try await run(Scan(hosts: [(ip(7), Self.oldMac), (ip(1), mac(1))]))
+        try await store.saveUserFields(of: 1, name: "Телефон", type: nil, note: nil)
+        try await run(Scan(hosts: [(ip(7), Self.newMac), (ip(1), mac(1))]))
+    }
+
+    private static let oldMac = MacAddress("da:11:00:00:00:01")!
+    private static let newMac = MacAddress("6e:42:00:00:00:02")!
+
+    @Test(arguments: [(1, 3), (3, 1)] as [(Int64, Int64)])
+    func mergeKeepsOneDeviceWithWholeHistory(a: Int64, b: Int64) async throws {
+        try await changeRandomMac()
+        try await store.saveUserFields(of: 3, name: "другое", type: .phone, note: "заметка")
+        let before = try await snapshot()
+        let appeared = try #require(before.item(3))
+        #expect(before.mergeSuggestion(for: appeared)?.id == 1)
+        #expect(try await store.merge(a, b) == 1)
+
+        let item = try #require(try await snapshot().item(1))
+        #expect(try await count("device") == 2)
+        #expect(item.device.mac == Self.newMac && item.device.userName == "Телефон")
+        #expect(item.device.deviceType == .phone && item.device.note == "заметка")
+        #expect(item.presence == .found && item.ips == [ip(7)])
+        let details = try #require(try await details(1))
+        #expect(details.oldMacs == [Self.oldMac])
+        #expect(details.ipHistory.map(\.ip) == [ip(7)])
+        #expect(details.seenTogether == [1, 2])
+        #expect(try await self.details(3) == nil)
+
+        // И прежний, и новый MAC ведут к той же записи.
+        try await run(Scan(hosts: [(ip(8), Self.oldMac)]))
+        #expect(try await count("device") == 2)
+        #expect(try await snapshot().item(1)?.device.currentIp == ip(8))
+        #expect(try await self.details(1)?.oldMacs == [Self.newMac])
+    }
+
+    @Test func devicesSeenTogetherAreNotMerged() async throws {
+        try await changeRandomMac()
+        let snapshot = try await snapshot()
+        let phone = try #require(snapshot.item(3))
+        let together = try #require(try await details(3)).seenTogether
+        #expect(together == [2, 3])
+        #expect(snapshot.mergeCandidates(for: phone, seenTogether: together).map(\.id) == [1])
+
+        // Список был верным, но скан успел найти оба устройства.
+        try await run(Scan(hosts: [(ip(7), Self.newMac), (ip(9), Self.oldMac)]))
+        #expect(try await store.merge(3, 1) == nil)
+        #expect(try await store.merge(3, 2) == nil)
+        #expect(try await store.merge(3, 3) == nil)
+        #expect(try await store.merge(3, 99) == nil)
+        #expect(try await count("device") == 3)
+    }
+
+    @Test func devicesOfDifferentNetworksAreNotMerged() async throws {
+        try await run(Scan(hosts: [(ip(5), mac(5))]))
+        try await run(Scan(hosts: [(ip(5), mac(6))], interface: makeInterface(ssid: "Office", gatewayMAC: mac(9))))
+        #expect(try await count("network") == 2)
+        #expect(try await store.merge(1, 2) == nil)
+    }
+
+    @Test func detailsShowRttOfLastScanWithDevice() async throws {
+        let ids = try await run(Scan(hosts: [(ip(5), mac(5)), (ip(6), mac(5))], outcome: nil))
+        #expect(try await details(1)?.rtt == nil)
+        for (address, rtt) in [(ip(5), 4.5), (ip(6), 9.0)] {
+            try await store.recordFound(
+                networkId: ids.networkId, scanId: ids.scanId, mac: mac(5), ip: address, rttMs: rtt, now: clock.next()
+            )
+        }
+        #expect(try await details(1)?.rtt == 4.5)
+        // Скан без этого устройства ничего не меняет, скан без ответа на ICMP — убирает устаревшее время.
+        try await run(Scan(hosts: []))
+        #expect(try await details(1)?.rtt == 4.5)
+        try await run(Scan(hosts: [(ip(5), mac(5))]))
+        #expect(try await details(1)?.rtt == nil)
+    }
+
     // MARK: - Наблюдение
 
     @Test func observationReportsChangesAndDeletion() async throws {
@@ -263,12 +359,15 @@ struct HistoryStoreTests {
                 on: makeInterface(), identity: makeInterface().networkIdentity!, requestId: "r", mode: .quick, now: 1
             )
             try await store.recordFound(networkId: ids.networkId, scanId: ids.scanId, mac: mac(5), ip: ip(5), rttMs: nil, now: 2)
+            try await store.saveUserFields(of: 1, name: "Телевизор", type: .tv, note: "заметка")
         }
         let reopened = try HistoryStore(url: url, now: 77)
         let contents = try await reopened.writer.read { try HistoryStore.fetchContents($0, networkId: 1) }
         let scan = try #require(contents?.lastScan)
         #expect(scan.status == .failed && scan.failureCode == "INTERRUPTED" && scan.finishedAt == 77)
-        #expect(contents?.devices.map(\.mac) == [mac(5)])
+        let device = try #require(contents?.devices.first)
+        #expect(contents?.devices.count == 1 && device.mac == mac(5))
+        #expect(device.userName == "Телевизор" && device.deviceType == .tv && device.note == "заметка")
     }
 
     @Test func damagedFileIsReportedAndKept() throws {

@@ -16,7 +16,7 @@ struct MainView: View {
             NetworkView()
         }
         .inspector(isPresented: $showsInspector) {
-            DevicePlaceholderView()
+            DeviceCardView()
                 .inspectorColumnWidth(min: 260, ideal: 300, max: 480)
                 .toolbar {
                     Spacer()
@@ -30,12 +30,7 @@ struct MainView: View {
         .sheet(isPresented: $model.showsLocationOffer) {
             LocationOfferView()
         }
-    }
-}
-
-/// Карточка появится на этапе 4.
-private struct DevicePlaceholderView: View {
-    var body: some View {
-        ContentUnavailableView("Устройство не выбрано", systemImage: "desktopcomputer")
+        .sheet(item: $model.editedDevice) { DeviceEditView(item: $0) }
+        .onChange(of: showsInspector) { if !showsInspector { model.cardHidden() } }
     }
 }

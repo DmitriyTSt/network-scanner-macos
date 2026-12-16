@@ -1,7 +1,7 @@
 import Foundation
 import ScannerCore
 
-/// Всё, что скану нужно от системы: сеть, ARP-таблица и часы. В тестах подменяется.
+/// Всё, что скану и ping нужно от системы: сеть, ARP-таблица и часы. В тестах подменяется.
 protocol ScanTransport: AnyObject {
     /// Монотонное время, секунды.
     var now: TimeInterval { get }
@@ -23,6 +23,33 @@ protocol ScanTransport: AnyObject {
 
     func receiveEchoes() -> [EchoReply]
     func receiveRefusals() -> [IPv4Address]
+}
+
+extension ScanTransport {
+    private static var accessAttempts: Int { 3 }
+
+    /// Первое обращение к сети показывает системный диалог. До согласия операция не начинается:
+    /// иначе скан закончился бы пустым списком.
+    func checkAccess() async throws {
+        for attempt in 1...Self.accessAttempts {
+            try Task.checkCancellation()
+            switch linkStatus() {
+            case .ready: return
+            case .lost: throw ScanFailure.networkLost
+            case .denied where attempt == Self.accessAttempts: throw ScanFailure.localNetworkDenied
+            case .denied: await sleep(0.3)
+            }
+        }
+    }
+
+    /// Доступ и соединение посреди операции.
+    func checkLink() throws {
+        switch linkStatus() {
+        case .ready: break
+        case .denied: throw ScanFailure.localNetworkDenied
+        case .lost: throw ScanFailure.networkLost
+        }
+    }
 }
 
 enum LinkStatus {
