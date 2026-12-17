@@ -4,7 +4,7 @@
 
 Это порт Android-приложения NodeMCU Network Scanner. На Android сканирует плата NodeMCU, подключённая к телефону по USB: она обходит запреты системы на доступ к локальной сети. На Mac плата не нужна. Те же данные доступны обычному приложению без root и вспомогательных привилегированных процессов, в App Sandbox и с Hardened Runtime.
 
-<sub>Скриншоты появятся вместе с демо-режимом: снимать реальную сеть мы не хотим.</sub>
+<sub>Скриншоты появятся вместе с демо-режимом.</sub>
 
 ```text
 ┌───────────────┬──────────────────────────────┬─────────────────────┐
@@ -68,6 +68,8 @@
 ## Сборка
 
 Нужны macOS 15 или новее и Xcode 26. Единственная внешняя зависимость — [GRDB](https://github.com/groue/GRDB.swift), Xcode скачает её сам.
+
+Без Team ID приложение подписывается только для запуска на этом Mac. Чтобы подписать его своей командой разработчика, создайте `Config/Local.xcconfig` со строкой `DEVELOPMENT_TEAM = <ваш Team ID>`. Файл в `.gitignore` и в репозиторий не попадёт.
 
 ```bash
 xcodebuild -project network-scanner-macos.xcodeproj -scheme network-scanner-macos -configuration Debug -derivedDataPath .build/xcode build
