@@ -119,4 +119,6 @@ private final class RealTimeNetwork: ScanTransport, @unchecked Sendable {
     func receiveRefusals() -> [IPv4Address] { [] }
     func openUDP(mdnsGroup: Bool) throws -> any UdpChannel { throw Socket.OpenError() }
     func connectTCP(to address: IPv4Address, port: UInt16) -> (any TcpConnection)? { nil }
+    func openPort(_ port: UInt16, at address: IPv4Address) -> PortAttempt { .failed }
+    func startTLS(to address: IPv4Address, port: UInt16) -> (any TlsProbe)? { nil }
 }

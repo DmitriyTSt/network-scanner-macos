@@ -6,12 +6,20 @@ import SwiftUI
 struct NetworkView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @AppStorage(SettingsKey.showsInspector) private var showsInspector = true
 
     var body: some View {
         VStack(spacing: 0) {
             progressBar
             if let problem = model.historyProblem {
                 banner(Text(verbatim: problem.text), systemImage: "externaldrive.badge.exclamationmark") {}
+            }
+            // Скан портов, оставленный идти в фоне: его экран сейчас не виден.
+            if let scan = model.portScan, scan.isRunning, model.portsDeviceID != scan.deviceId || !showsInspector {
+                PortScanBanner(scan: scan) {
+                    showsInspector = true
+                    model.showPortScan()
+                }
             }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

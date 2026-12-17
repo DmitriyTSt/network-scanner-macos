@@ -32,6 +32,13 @@ public final class HistoryStore: Sendable {
                     """,
                 arguments: [now]
             )
+            try db.execute(
+                sql: """
+                    UPDATE port_scan SET status = 'FAILED', finishedAt = ?, failureCode = 'INTERRUPTED'
+                    WHERE status = 'RUNNING'
+                    """,
+                arguments: [now]
+            )
         }
     }
 
@@ -388,6 +395,8 @@ public final class HistoryStore: Sendable {
             "UPDATE OR IGNORE device_name SET deviceId = ? WHERE deviceId = ?",
             "UPDATE OR IGNORE device_service SET deviceId = ? WHERE deviceId = ?",
             "UPDATE OR IGNORE device_attr SET deviceId = ? WHERE deviceId = ?",
+            "UPDATE OR IGNORE device_port SET deviceId = ? WHERE deviceId = ?",
+            "UPDATE port_scan SET deviceId = ? WHERE deviceId = ?",
         ] {
             try db.execute(sql: sql, arguments: [to, from])
         }

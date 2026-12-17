@@ -45,6 +45,7 @@ extension ScanFailure {
         case .noNetwork: String(localized: "Нет подходящей сети.")
         case .localNetworkDenied: String(localized: "Нет доступа к локальной сети.")
         case .networkLost: String(localized: "Соединение с сетью потеряно.")
+        case .hostUnreachable: String(localized: "Устройство не ответило: оно выключено, спит или сменило адрес.")
         case .subnetTooLarge: String(localized: "Подсеть слишком большая: сканируется не больше 4096 адресов.")
         case .subnetUnsupported: String(localized: "В подсети нет адресов для сканирования.")
         case .internalError: String(localized: "Внутренняя ошибка приложения.")
@@ -68,6 +69,7 @@ extension AppModel.Operation {
         switch self {
         case let .scan(network): String(localized: "Идёт другая операция: сканирование сети «\(network)»")
         case let .ping(address): String(localized: "Идёт другая операция: ping \(address.description)")
+        case let .ports(address): String(localized: "Идёт другая операция: скан портов \(address.description)")
         }
     }
 

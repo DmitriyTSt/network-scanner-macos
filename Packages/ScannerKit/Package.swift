@@ -17,6 +17,7 @@ let package = Package(
         .target(name: "ScannerCore", resources: [
             .copy("Resources/oui.tsv"),
             .copy("Resources/recognition_rules.json"),
+            .copy("Resources/service_rules.json"),
         ]),
         .target(name: "ScannerNet", dependencies: ["ScannerCore"]),
         .target(name: "ScannerData", dependencies: [

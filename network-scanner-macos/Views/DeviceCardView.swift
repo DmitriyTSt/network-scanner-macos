@@ -9,8 +9,13 @@ struct DeviceCardView: View {
     var body: some View {
         Group {
             if let item = model.selectedItem, let snapshot = model.shownSnapshot {
-                DeviceCard(item: item, snapshot: snapshot, details: model.selectedDetails)
-                    .id(item.id)
+                if model.portsDeviceID == item.id {
+                    PortsView(item: item, network: snapshot.network, details: model.selectedDetails)
+                        .id(item.id)
+                } else {
+                    DeviceCard(item: item, snapshot: snapshot, details: model.selectedDetails)
+                        .id(item.id)
+                }
             } else {
                 ContentUnavailableView("Устройство не выбрано", systemImage: "desktopcomputer")
             }
@@ -36,6 +41,7 @@ private struct DeviceCard: View {
             RecognitionSection(item: item)
             DeviceNamesSections(item: item)
             PingSection(item: item, network: snapshot.network)
+            PortsSection(item: item, details: details)
             if let details {
                 // Одновременные IP уже есть в основном блоке. История нужна, когда в ней есть что-то ещё.
                 if details.ipHistory.count > item.ips.count { ipHistory(details.ipHistory) }

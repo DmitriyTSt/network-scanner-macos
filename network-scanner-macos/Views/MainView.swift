@@ -5,6 +5,7 @@ import SwiftUI
 struct MainView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(SettingsKey.showsInspector) private var showsInspector = true
+    private var appDelegate: AppDelegate? { NSApp.delegate as? AppDelegate }
 
     var body: some View {
         @Bindable var model = model
@@ -32,5 +33,12 @@ struct MainView: View {
         }
         .sheet(item: $model.editedDevice) { DeviceEditView(item: $0) }
         .onChange(of: showsInspector) { if !showsInspector { model.cardHidden() } }
+        .alert("Остановить сканирование портов?", isPresented: $model.asksToStopPorts) {
+            Button("Остановить", role: .destructive) { model.stopPortScan() }
+            Button("Продолжить в фоне", role: .cancel) {}
+        } message: {
+            Text("Найденные открытые порты сохранятся. В фоне ход скана виден на плашке над списком устройств.")
+        }
+        .onAppear { appDelegate?.model = model }
     }
 }

@@ -63,6 +63,12 @@ final class Socket {
         else { throw OpenError() }
     }
 
+    /// Закрытие сбрасывает соединение (RST): после проверки порта не остаётся TIME_WAIT.
+    func abortOnClose() {
+        var value = linger(l_onoff: 1, l_linger: 0)
+        setsockopt(descriptor, SOL_SOCKET, SO_LINGER, &value, socklen_t(MemoryLayout<linger>.size))
+    }
+
     /// Ответы приходят пачкой между шагами скана: буфер побольше, чтобы ни один не потерялся.
     func setReceiveBuffer(_ size: Int32) {
         var size = size

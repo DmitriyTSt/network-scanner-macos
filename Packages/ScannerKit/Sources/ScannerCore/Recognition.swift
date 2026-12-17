@@ -48,9 +48,9 @@ public struct DeviceFacts: Sendable {
     public var names: [DeviceNameRecord]
     public var services: [DeviceServiceRecord]
     public var attrs: [DeviceAttrRecord]
-    /// Открытые TCP-порты. Появятся на этапе 7.
+    /// Открытые TCP-порты.
     public var openPorts: Set<Int>
-    /// Тексты HTTP- и TLS-проб: Server, title, realm, CN и O сертификата. Появятся на этапе 7.
+    /// Тексты HTTP- и TLS-проб: Server, title, realm, CN и O сертификата.
     public var webTexts: [String]
 
     public init(

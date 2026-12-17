@@ -91,6 +91,11 @@ public enum Ssdp {
 enum FirmwareText {
     /// `copyText`: управляющие символы — пробелы; не больше `capacity - 1` байт, без обрезанного символа UTF-8.
     static func copy(_ bytes: some Collection<UInt8>, capacity: Int) -> String {
+        String(decoding: copyBytes(bytes, capacity: capacity), as: UTF8.self)
+    }
+
+    /// `copyText` без перевода в строку: неверный UTF-8 остаётся для `sanitizeUTF8`.
+    static func copyBytes(_ bytes: some Collection<UInt8>, capacity: Int) -> [UInt8] {
         var result: [UInt8] = []
         result.reserveCapacity(min(bytes.count, capacity))
         var truncated = false
@@ -102,7 +107,7 @@ enum FirmwareText {
             result.append(byte < 0x20 || byte == 0x7F ? 0x20 : byte)
         }
         if truncated { dropIncompleteUTF8(&result) }
-        return String(decoding: result, as: UTF8.self)
+        return result
     }
 
     /// `utf8DropIncomplete`: обрезанный в конце символ UTF-8 убирается.

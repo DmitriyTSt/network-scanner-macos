@@ -28,15 +28,43 @@ protocol ScanTransport: AnyObject {
     /// - Parameter mdnsGroup: вместо этого слушать группу 224.0.0.251:5353 вместе с системой.
     func openUDP(mdnsGroup: Bool) throws -> any UdpChannel
 
-    /// Неблокирующее TCP-соединение для описаний UPnP и WS-Transfer Get. `nil` — сокет не открылся
+    /// Неблокирующее TCP-соединение для описаний UPnP, WS-Transfer Get и HTTP-проб. `nil` — сокет не открылся
     /// или узел сразу отказал.
     func connectTCP(to address: IPv4Address, port: UInt16) -> (any TcpConnection)?
+
+    /// Начало проверки порта. Соединение закрывается сбросом (RST), без TIME_WAIT.
+    func openPort(_ port: UInt16, at address: IPv4Address) -> PortAttempt
+
+    /// TLS-рукопожатие ради сертификата. Доверие не проверяется, соединение закрывается сразу после сертификата.
+    /// `nil` — проба не началась.
+    func startTLS(to address: IPv4Address, port: UInt16) -> (any TlsProbe)?
+}
+
+enum PortAttempt {
+    case connecting(any TcpConnection)
+    case refused
+    /// Нет дескрипторов или буферов: порт нужно повторить позже.
+    case busy
+    case failed
+}
+
+enum ConnectState: Equatable {
+    case pending
+    case connected
+    /// Узел ответил отказом (RST).
+    case refused
+    case failed
+}
+
+/// TLS-проба. Закрывается вместе с объектом.
+protocol TlsProbe: AnyObject {
+    /// `nil` — ещё идёт. Внутри — сведения сертификата или `nil`, если сертификата нет.
+    func result() -> PortDetails??
 }
 
 /// TCP-соединение этапа. Закрывается вместе с объектом.
 protocol TcpConnection: AnyObject {
-    /// `nil` — ещё устанавливается, `false` — не удалось.
-    func isConnected() -> Bool?
+    func connectState() -> ConnectState
     /// Сколько байт ушло. `nil` — ошибка.
     func send(_ bytes: ArraySlice<UInt8>) -> Int?
     func receive() -> TcpRead

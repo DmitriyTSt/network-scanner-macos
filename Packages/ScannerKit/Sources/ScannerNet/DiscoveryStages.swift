@@ -1,23 +1,32 @@
 import Foundation
 import ScannerCore
 
-/// Один ограниченный HTTP/1.0-запрос к узлу сети. Ответ не хранится, а сразу идёт в `XmlExtractor`.
+/// Куда идёт ответ HTTP: разбор XML или заголовков.
+protocol HttpSink {
+    var isComplete: Bool { get }
+    mutating func feed(_ bytes: some Sequence<UInt8>)
+}
+
+extension XmlExtractor: HttpSink {}
+extension HttpHead: HttpSink {}
+
+/// Один ограниченный HTTP/1.0-запрос к узлу сети. Ответ не хранится, а сразу идёт в разборщик.
 /// Перенос `nodemcu/src/http_fetch.cpp`: пределы по времени соединения, общему времени и байтам.
-final class HttpFetch {
+final class HttpFetch<Sink: HttpSink> {
     /// Номер записи в таблице этапа.
     let entry: Int
-    private(set) var extractor: XmlExtractor
+    private(set) var sink: Sink
     private let connection: any TcpConnection
     private var unsent: ArraySlice<UInt8>
     private let startedAt: TimeInterval
     private var connected = false
     private var bytes = 0
 
-    init?(entry: Int, url: HttpURL, request: [UInt8], tags: [String], transport: any ScanTransport) {
+    init?(entry: Int, url: HttpURL, request: [UInt8], sink: Sink, transport: any ScanTransport) {
         guard let connection = transport.connectTCP(to: url.address, port: url.port) else { return nil }
         self.entry = entry
         self.connection = connection
-        extractor = XmlExtractor(tags: tags)
+        self.sink = sink
         unsent = request[...]
         startedAt = transport.now
     }
@@ -26,10 +35,10 @@ final class HttpFetch {
     func step(now: TimeInterval) -> Bool {
         let elapsed = now - startedAt
         if !connected {
-            switch connection.isConnected() {
-            case nil: return elapsed > ScanTiming.httpConnect
-            case false?: return true
-            case true?: connected = true
+            switch connection.connectState() {
+            case .pending: return elapsed > ScanTiming.httpConnect
+            case .refused, .failed: return true
+            case .connected: connected = true
             }
         }
         if !unsent.isEmpty {
@@ -41,8 +50,8 @@ final class HttpFetch {
             case let .data(chunk):
                 let taken = chunk.prefix(ScanTiming.httpMaxBytes - bytes)
                 bytes += taken.count
-                extractor.feed(taken)
-                if extractor.isComplete || bytes >= ScanTiming.httpMaxBytes { return true }
+                sink.feed(taken)
+                if sink.isComplete || bytes >= ScanTiming.httpMaxBytes { return true }
             case .pending:
                 return elapsed > ScanTiming.httpTotal
             case .closed, .failed:
@@ -121,7 +130,7 @@ extension NetworkScan {
     func upnp(_ entries: [DiscoveryEntry]) async throws {
         let tags = ["friendlyName", "manufacturer", "modelName", "modelNumber", "modelDescription", "deviceType"]
         try await fetchAll(entries, stage: .upnp, tags: tags) { entry in
-            HttpURL(entry.url).map { ($0, HttpFetch.request($0)) }
+            HttpURL(entry.url).map { ($0, HttpFetch<XmlExtractor>.request($0)) }
         } handle: { entry, x in
             let info = UpnpInfo(
                 friendlyName: x.value(0), manufacturer: x.value(1), model: x.value(2), modelNumber: x.value(3),
@@ -195,7 +204,7 @@ extension NetworkScan {
         try await fetchAll(entries.filter { !$0.url.isEmpty }, stage: .wsd, tags: tags) { entry in
             HttpURL(entry.url).map { url in
                 let body = Self.wsdGet(to: entry.extra.isEmpty ? entry.url : entry.extra, messageId: UUID().uuidString.lowercased())
-                return (url, HttpFetch.request(url, body: body, contentType: "application/soap+xml"))
+                return (url, HttpFetch<XmlExtractor>.request(url, body: body, contentType: "application/soap+xml"))
             }
         } handle: { entry, x in
             let info = WsdInfo(friendlyName: x.value(0), manufacturer: x.value(1), model: x.value(2), computer: x.value(3))
@@ -243,13 +252,15 @@ extension NetworkScan {
         guard !entries.isEmpty else { return }
         var next = 0
         var done = 0
-        var active: [HttpFetch] = []
+        var active: [HttpFetch<XmlExtractor>] = []
         progress(stage, 0, entries.count, force: true)
         while true {
             try tick()
             while active.count < ScanTiming.httpParallel, next < entries.count {
                 if let (url, bytes) = request(entries[next]),
-                   let fetch = HttpFetch(entry: next, url: url, request: bytes, tags: tags, transport: transport) {
+                   let fetch = HttpFetch(
+                       entry: next, url: url, request: bytes, sink: XmlExtractor(tags: tags), transport: transport
+                   ) {
                     active.append(fetch)
                 } else {
                     done += 1
@@ -260,7 +271,7 @@ extension NetworkScan {
             active.removeAll { fetch in
                 guard fetch.step(now: now) else { return false }
                 done += 1
-                handle(entries[fetch.entry], fetch.extractor)
+                handle(entries[fetch.entry], fetch.sink)
                 return true
             }
             progress(stage, done, entries.count)

@@ -27,6 +27,15 @@ final class AppModel {
     /// Идущий или последний ping открытой карточки.
     private(set) var ping: PingState?
 
+    /// Идущий или последний скан портов этого запуска. Найденные порты — в истории.
+    private(set) var portScan: PortScanState?
+    /// Сеть устройства, порты которого сканируются: туда ведёт плашка фонового скана.
+    private(set) var portScanNetworkID: Int64?
+    /// Устройство, экран портов которого открыт вместо карточки.
+    private(set) var portsDeviceID: Int64?
+    /// Экран портов закрыли, пока шёл его скан: остановить или оставить в фоне.
+    var asksToStopPorts = false
+
     /// Сети из истории, начиная с последней сканированной. `nil`, пока не прочитаны.
     private(set) var networks: [NetworkSummary]?
 
@@ -39,9 +48,14 @@ final class AppModel {
         case network(Int64)
     }
 
-    /// Устройство, карточка которого открыта. Уход с карточки отменяет ping и убирает его результат.
+    /// Устройство, карточка которого открыта. Уход с карточки отменяет ping и убирает его результат,
+    /// а уход с экрана портов во время скана спрашивает, остановить ли скан.
     var selectedDeviceID: Int64? {
-        didSet { if oldValue != selectedDeviceID { dismissPing() } }
+        didSet {
+            guard oldValue != selectedDeviceID else { return }
+            dismissPing()
+            leavePorts()
+        }
     }
 
     /// Устройство, данные которого меняет пользователь.
@@ -126,6 +140,8 @@ final class AppModel {
                 self?.historyProblem = .unavailable
             }
         }
+        // Правила сервисов читаются из файла: не на главном потоке.
+        Task.detached { _ = ServiceRules.standard }
         Task { [weak self] in
             for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.willSleepNotification).map({ _ in () }) {
                 self?.running?.session.interrupt(.networkLost)
@@ -215,7 +231,8 @@ final class AppModel {
 
     /// Сеть нельзя удалить, пока её сканируют.
     func canDelete(_ network: NetworkRecord) -> Bool {
-        !isScanning || (scanNetworkID ?? currentNetworkID) != network.id
+        if isPortScanning, portScanNetworkID == network.id { return false }
+        return !isScanning || (scanNetworkID ?? currentNetworkID) != network.id
     }
 
     func delete(_ network: NetworkRecord) {
@@ -329,12 +346,14 @@ final class AppModel {
     enum Operation: Hashable {
         case scan(network: String)
         case ping(IPv4Address)
+        case ports(IPv4Address)
     }
 
     /// Чем занято приложение. `nil` — свободно.
     var operation: Operation? {
         if let scan, scan.isRunning { return .scan(network: scan.interface.networkTitle(in: network(scanNetworkID))) }
         if let ping, ping.isRunning { return .ping(ping.address) }
+        if let portScan, portScan.isRunning { return .ports(portScan.address) }
         return nil
     }
 
@@ -342,6 +361,8 @@ final class AppModel {
     var isBusy: Bool { operation != nil }
 
     var isScanning: Bool { scan?.isRunning == true }
+
+    var isPortScanning: Bool { portScan?.isRunning == true }
 
     /// Показанную сеть можно сканировать. Если мешает ping, `requestScan` это объяснит.
     var canRequestScan: Bool { shownInterface != nil && !isScanning }
@@ -410,13 +431,93 @@ final class AppModel {
         if case .busy = scanPrompt { scanPrompt = nil }
     }
 
-    /// Карточку скрыли: результат ping больше не виден.
-    func cardHidden() { dismissPing() }
+    /// Карточку скрыли: результат ping больше не виден, экран портов закрыт.
+    func cardHidden() {
+        dismissPing()
+        leavePorts()
+    }
 
     func cancelOperation() {
         guard isBusy else { return }
-        if isScanning { scan?.cancelRequested = true } else { ping?.cancelRequested = true }
+        if isScanning {
+            scan?.cancelRequested = true
+        } else if ping?.isRunning == true {
+            ping?.cancelRequested = true
+        } else {
+            portScan?.cancelRequested = true
+        }
         running?.session.cancel()
+    }
+
+    // MARK: - Порты
+
+    /// Скан портов устройства из открытой карточки.
+    func startPortScan(_ profile: PortProfile) {
+        guard !isBusy, let interface = shownInterface, let device = selectedItem?.device else { return }
+        portScan = PortScanState(deviceId: device.id, address: device.currentIp, profile: profile, startedAt: .now)
+        portScanNetworkID = shownNetworkID
+        let recorder = PortRecorder(store: history, deviceId: device.id, profile: profile)
+        let session = engine.startPorts(to: device.currentIp, mac: device.mac, profile: profile, on: interface)
+        run(session, on: interface, reason: "Port scan") { [self] event in
+            // Сначала история: экран портов показывает её.
+            do { try await recorder.record(event) } catch { historyWriteFailed() }
+            portScan?.apply(event)
+            if case .finished = event, case .busy = scanPrompt { scanPrompt = nil }
+        }
+    }
+
+    /// Скан портов этого устройства, если он идёт или прошёл в этом запуске.
+    func portScan(of deviceId: Int64) -> PortScanState? {
+        portScan?.deviceId == deviceId ? portScan : nil
+    }
+
+    func openPorts() {
+        portsDeviceID = selectedDeviceID
+    }
+
+    /// «Назад» с экрана портов.
+    func closePorts() { leavePorts() }
+
+    private func leavePorts() {
+        guard let id = portsDeviceID else { return }
+        portsDeviceID = nil
+        if portScan(of: id)?.isRunning == true { asksToStopPorts = true }
+    }
+
+    /// Ответ на вопрос при уходе с экрана портов. Скан мог закончиться, пока вопрос был открыт.
+    func stopPortScan() {
+        if isPortScanning { cancelOperation() }
+    }
+
+    /// Плашка фонового скана: сеть, устройство и экран его портов.
+    func showPortScan() {
+        guard let portScan else { return }
+        if let id = portScanNetworkID { select(id == currentNetworkID ? .current : .network(id)) }
+        selectedDeviceID = portScan.deviceId
+        portsDeviceID = portScan.deviceId
+    }
+
+    /// Клик по порту: веб — в браузере, известный протокол — приложением, иначе адрес копируется.
+    func open(_ port: DevicePortRecord, of item: DeviceItem) {
+        let action = PortLinks.action(ip: item.device.currentIp, port: UInt16(clamping: port.port), details: port.details)
+        switch action {
+        case let .web(url, address):
+            guard let url = URL(string: url) else { return copy(address) }
+            NSWorkspace.shared.open(url)
+        case let .app(uri, scheme, address):
+            guard let url = URL(string: uri), NSWorkspace.shared.urlForApplication(toOpen: url) != nil else {
+                return copy(address, notice: String(localized: "Нет приложения для \(scheme):// — адрес \(address) скопирован"))
+            }
+            NSWorkspace.shared.open(url)
+        case let .copy(address):
+            copy(address)
+        }
+    }
+
+    private func copy(_ address: String, notice text: String? = nil) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(address, forType: .string)
+        notice = Notice(text: text ?? String(localized: "Скопировано: \(address)"), seconds: 4)
     }
 
     /// Передаёт события по порядку. App Nap и сон по бездействию операцию не прервут.

@@ -92,6 +92,9 @@ public struct DeviceDetails: Hashable, Sendable {
     public let seenTogether: Set<Int64>
     /// Время отклика, мс, из последнего скана, где устройство найдено.
     public let rtt: Double?
+    /// Открытые порты по номеру.
+    public let ports: [DevicePortRecord]
+    public let lastPortScan: PortScanRecord?
 }
 
 extension HistoryStore {
@@ -130,7 +133,9 @@ extension HistoryStore {
             ipHistory: HistoryMerger.collapseIpHistory(periods),
             oldMacs: macs.filter { $0 != device.mac },
             seenTogether: try seenTogether(db, deviceId: deviceId),
-            rtt: rtt ?? nil
+            rtt: rtt ?? nil,
+            ports: try ports(db, deviceId: deviceId),
+            lastPortScan: try lastPortScan(db, deviceId: deviceId)
         )
     }
 
@@ -179,7 +184,8 @@ extension HistoryStore {
             ips: Dictionary(grouping: ips, by: { $0["deviceId"] }).mapValues { $0.map { $0["ip"] } },
             names: try rows("device_name"),
             services: try rows("device_service"),
-            attrs: try rows("device_attr")
+            attrs: try rows("device_attr"),
+            ports: try rows("device_port")
         )
     }
 
@@ -202,6 +208,7 @@ struct NetworkContents: Equatable {
     let names: [Int64: [DeviceNameRecord]]
     let services: [Int64: [DeviceServiceRecord]]
     let attrs: [Int64: [DeviceAttrRecord]]
+    let ports: [Int64: [DevicePortRecord]]
 
     func snapshot(vendors: OuiDatabase, recognizer: Recognizer = .standard) -> NetworkSnapshot {
         let items = devices.map { device in
@@ -209,13 +216,16 @@ struct NetworkContents: Equatable {
             let attrs = (attrs[device.id] ?? []).sorted { ($0.key, $0.source) < ($1.key, $1.source) }
             let services = (services[device.id] ?? []).sorted { ($0.type, $0.name) < ($1.type, $1.name) }
             let vendor = vendors.vendor(of: device.mac)
+            let ports = (ports[device.id] ?? []).sorted { $0.port < $1.port }
             let facts = DeviceFacts(
                 vendor: vendor,
                 randomMac: device.mac?.isRandom == true,
                 isGateway: network.gateway != nil && network.gateway == device.currentIp,
                 names: names,
                 services: services,
-                attrs: attrs
+                attrs: attrs,
+                openPorts: Set(ports.map(\.port)),
+                webTexts: ports.flatMap(\.details.texts)
             )
             return DeviceItem(
                 device: device,

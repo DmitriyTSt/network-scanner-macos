@@ -8,6 +8,8 @@ public final class ScanEngine: Sendable {
     private let makeTransport: @Sendable (NetworkInterface) throws -> any ScanTransport
 
     public convenience init() {
+        // Окно скана портов держит сотню соединений, а приложению из Finder дано 256 дескрипторов.
+        FileLimit.raise()
         self.init { try SystemScanTransport(interface: $0) }
     }
 
@@ -39,10 +41,24 @@ public final class ScanEngine: Sendable {
             try await Ping(address: address, transport: try makeTransport(interface), emit: emit).run()
         }
     }
+
+    /// Начинает скан TCP-портов одного узла.
+    /// - Parameter mac: MAC узла из истории: по нему видно, умеет ли узел отвечать сам.
+    public func startPorts(
+        to address: IPv4Address, mac: MacAddress?, profile: PortProfile, on interface: NetworkInterface
+    ) -> PortSession {
+        PortSession(finished: PortEvent.finished) { [responders, makeTransport] emit in
+            try await PortScan(
+                address: address, mac: mac, profile: profile, transport: try makeTransport(interface),
+                responders: responders, emit: emit
+            ).run()
+        }
+    }
 }
 
 public typealias ScanSession = OperationSession<ScanEvent>
 public typealias PingSession = OperationSession<PingEvent>
+public typealias PortSession = OperationSession<PortEvent>
 
 /// То, что можно остановить, не зная вида операции.
 public protocol RunningOperation: AnyObject, Sendable {

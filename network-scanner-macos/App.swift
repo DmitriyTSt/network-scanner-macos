@@ -53,9 +53,27 @@ private struct ScanCommands: Commands {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Модель окна: выход спрашивает про идущий скан портов.
+    weak var model: AppModel?
+
     /// Закрытие окна не должно прерывать идущую операцию (docs/ui.md §5).
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
+    }
+
+    /// Выход во время скана портов — только после подтверждения (`ports_quit_*`).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, let scan = model.portScan, scan.isRunning else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Остановить сканирование портов?")
+        alert.informativeText = String(localized: "Идёт скан портов \(scan.address.description). Найденные открытые порты сохранятся.")
+        alert.addButton(withTitle: String(localized: "Выйти"))
+        alert.addButton(withTitle: String(localized: "Отмена"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        // Отмена пишет итог скана в историю, но выход его не ждёт: незавершённый скан
+        // при следующем запуске помечается «приложение закрылось».
+        model.stopPortScan()
+        return .terminateNow
     }
 }
 

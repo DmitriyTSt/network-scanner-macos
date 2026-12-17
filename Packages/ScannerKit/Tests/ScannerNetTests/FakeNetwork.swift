@@ -38,6 +38,27 @@ final class FakeNetwork: ScanTransport, @unchecked Sendable {
     fileprivate(set) var openTCP = 0
     private(set) var maxOpenTCP = 0
 
+    /// Как отвечает порт узла на SYN.
+    enum PortReply {
+        case open, refused, silent, failed
+    }
+
+    /// Ответ порта; номер попытки — с единицы.
+    var portReply: (IPv4Address, UInt16, Int) -> PortReply = { _, _, _ in .refused }
+    var portDelay: TimeInterval = 0.004
+    /// Нет свободных дескрипторов.
+    var portBusy: (TimeInterval) -> Bool = { _ in false }
+    private(set) var portAttempts: [UInt16: Int] = [:]
+    fileprivate(set) var livePorts = 0
+    private(set) var maxLivePorts = 0
+
+    /// Сертификат порта. `nil` — рукопожатие не удалось.
+    var tlsCertificate: (IPv4Address, UInt16) -> PortDetails? = { _, _ in nil }
+    var tlsDelay: TimeInterval = 0.05
+    private(set) var tlsStarted: [UInt16] = []
+    fileprivate(set) var liveProbes = 0
+    private(set) var maxLiveProbes = 0
+
     private(set) var echoes: [(sequence: UInt16, at: TimeInterval)] = []
     private(set) var discoveries: [IPv4Address] = []
     private(set) var now: TimeInterval = 0
@@ -120,7 +141,28 @@ final class FakeNetwork: ScanTransport, @unchecked Sendable {
         guard let server = tcpServer(address, port) else { return nil }
         openTCP += 1
         maxOpenTCP = max(maxOpenTCP, openTCP)
+        probeStarted()
         return FakeTcpConnection(network: self, address: address, port: port, server: server)
+    }
+
+    func openPort(_ port: UInt16, at address: IPv4Address) -> PortAttempt {
+        if portBusy(now) { return .busy }
+        let attempt = portAttempts[port, default: 0] + 1
+        portAttempts[port] = attempt
+        livePorts += 1
+        maxLivePorts = max(maxLivePorts, livePorts)
+        return .connecting(FakePortConnection(network: self, reply: portReply(address, port, attempt), at: now + portDelay))
+    }
+
+    func startTLS(to address: IPv4Address, port: UInt16) -> (any TlsProbe)? {
+        tlsStarted.append(port)
+        probeStarted()
+        return FakeTlsProbe(network: self, certificate: tlsCertificate(address, port), at: now + tlsDelay)
+    }
+
+    private func probeStarted() {
+        liveProbes += 1
+        maxLiveProbes = max(maxLiveProbes, liveProbes)
     }
 
     fileprivate func received(_ request: [UInt8], at address: IPv4Address, port: UInt16) {
@@ -212,11 +254,14 @@ final class FakeTcpConnection: TcpConnection {
         openedAt = network.now
     }
 
-    deinit { network.openTCP -= 1 }
+    deinit {
+        network.openTCP -= 1
+        network.liveProbes -= 1
+    }
 
-    func isConnected() -> Bool? {
-        guard let delay = server.connectDelay, network.now >= openedAt + delay else { return nil }
-        return true
+    func connectState() -> ConnectState {
+        guard let delay = server.connectDelay, network.now >= openedAt + delay else { return .pending }
+        return .connected
     }
 
     func send(_ bytes: ArraySlice<UInt8>) -> Int? {
@@ -235,6 +280,50 @@ final class FakeTcpConnection: TcpConnection {
         self.answer = answer
         return .data(chunk)
     }
+}
+
+/// Соединение проверки порта: ответ приходит в назначенное время.
+final class FakePortConnection: TcpConnection {
+    unowned let network: FakeNetwork
+    let reply: FakeNetwork.PortReply
+    let at: TimeInterval
+
+    init(network: FakeNetwork, reply: FakeNetwork.PortReply, at: TimeInterval) {
+        self.network = network
+        self.reply = reply
+        self.at = at
+    }
+
+    deinit { network.livePorts -= 1 }
+
+    func connectState() -> ConnectState {
+        guard network.now >= at else { return .pending }
+        switch reply {
+        case .open: return .connected
+        case .refused: return .refused
+        case .silent: return .pending
+        case .failed: return .failed
+        }
+    }
+
+    func send(_ bytes: ArraySlice<UInt8>) -> Int? { nil }
+    func receive() -> TcpRead { .failed }
+}
+
+final class FakeTlsProbe: TlsProbe {
+    unowned let network: FakeNetwork
+    let certificate: PortDetails?
+    let at: TimeInterval
+
+    init(network: FakeNetwork, certificate: PortDetails?, at: TimeInterval) {
+        self.network = network
+        self.certificate = certificate
+        self.at = at
+    }
+
+    deinit { network.liveProbes -= 1 }
+
+    func result() -> PortDetails?? { network.now >= at ? .some(certificate) : nil }
 }
 
 func mac(_ last: UInt8) -> MacAddress { MacAddress(bytes: [0x00, 0x11, 0x22, 0x33, 0x44, last])! }

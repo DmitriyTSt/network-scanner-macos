@@ -156,6 +156,8 @@ public enum ScanFailure: String, Error, Hashable, Sendable {
     case noNetwork = "NO_NETWORK"
     case localNetworkDenied = "LOCAL_NETWORK_DENIED"
     case networkLost = "NETWORK_LOST"
+    /// Узел не ответил перед сканом портов.
+    case hostUnreachable = "HOST_UNREACHABLE"
     case subnetTooLarge = "SUBNET_TOO_LARGE"
     case subnetUnsupported = "SUBNET_UNSUPPORTED"
     case internalError = "INTERNAL_ERROR"

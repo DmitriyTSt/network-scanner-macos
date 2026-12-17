@@ -13,6 +13,8 @@ final class SystemScanTransport: ScanTransport {
     private let discovery: Socket
     private let icmp: IcmpSocket
     private var refusalSockets: [(address: IPv4Address, socket: Socket)] = []
+    /// Интерфейс для Network.framework: TLS-пробы должны идти через него, а не через VPN.
+    private let tlsInterface = TlsInterface()
 
     let reachableTime = ArpTable.reachableTime
 
@@ -22,6 +24,7 @@ final class SystemScanTransport: ScanTransport {
         guard index != 0 else { throw ScanFailure.noNetwork }
         discovery = try Socket(type: SOCK_DGRAM, interfaceIndex: index)
         icmp = try IcmpSocket(interfaceIndex: index)
+        tlsInterface.start(name: interface.name)
     }
 
     var now: TimeInterval { MonotonicTime.now }
@@ -99,6 +102,22 @@ final class SystemScanTransport: ScanTransport {
         return SystemTcpConnection(socket: socket)
     }
 
+    func openPort(_ port: UInt16, at address: IPv4Address) -> PortAttempt {
+        // Чаще всего сокет не открывается из-за предела открытых файлов: порт повторится позже.
+        guard let socket = try? Socket(type: SOCK_STREAM, interfaceIndex: index) else { return .busy }
+        socket.abortOnClose()
+        switch socket.connect(to: address, port: port) {
+        case 0, EINPROGRESS: return .connecting(SystemTcpConnection(socket: socket))
+        case ECONNREFUSED: return .refused
+        case ENOBUFS, EAGAIN, EINTR, EADDRNOTAVAIL, EMFILE, ENFILE: return .busy
+        default: return .failed
+        }
+    }
+
+    func startTLS(to address: IPv4Address, port: UInt16) -> (any TlsProbe)? {
+        SystemTlsProbe(address: address, port: port, interface: tlsInterface.current, kind: interface.kind)
+    }
+
     private func result(_ error: Int32) -> SendResult {
         Self.result(error)
     }
@@ -133,15 +152,19 @@ private final class SystemTcpConnection: TcpConnection {
         self.socket = socket
     }
 
-    func isConnected() -> Bool? {
+    func connectState() -> ConnectState {
         var descriptor = pollfd(fd: socket.descriptor, events: Int16(POLLOUT), revents: 0)
         let ready = poll(&descriptor, 1, 0)
-        if ready < 0 { return errno == EINTR ? nil : false }
-        if ready == 0 { return nil }
+        if ready < 0 { return errno == EINTR ? .pending : .failed }
+        if ready == 0 { return .pending }
         var error: Int32 = 0
         var length = socklen_t(MemoryLayout<Int32>.size)
-        guard getsockopt(socket.descriptor, SOL_SOCKET, SO_ERROR, &error, &length) == 0 else { return false }
-        return error == 0
+        guard getsockopt(socket.descriptor, SOL_SOCKET, SO_ERROR, &error, &length) == 0 else { return .failed }
+        switch error {
+        case 0: return .connected
+        case ECONNREFUSED: return .refused
+        default: return .failed
+        }
     }
 
     func send(_ bytes: ArraySlice<UInt8>) -> Int? {

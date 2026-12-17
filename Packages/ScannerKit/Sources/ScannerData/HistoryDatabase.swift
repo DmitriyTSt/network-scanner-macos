@@ -118,6 +118,49 @@ enum HistoryDatabase {
                 CREATE INDEX index_device_attr_deviceId ON device_attr (deviceId);
                 """)
         }
+        migrator.registerMigration("v3-ports") { db in
+            try db.execute(sql: """
+                CREATE TABLE device_port (
+                    deviceId INTEGER NOT NULL REFERENCES device(id) ON DELETE CASCADE,
+                    port INTEGER NOT NULL,
+                    serviceGuess TEXT,
+                    firstSeenAt INTEGER NOT NULL,
+                    lastSeenAt INTEGER NOT NULL,
+                    httpStatus INTEGER,
+                    httpServer TEXT,
+                    httpTitle TEXT,
+                    httpLocation TEXT,
+                    httpRealm TEXT,
+                    tlsSubject TEXT,
+                    tlsOrg TEXT,
+                    tlsIssuer TEXT,
+                    tlsNotAfter TEXT,
+                    tlsSan TEXT,
+                    tlsSelfSigned INTEGER,
+                    PRIMARY KEY (deviceId, port)
+                );
+                CREATE INDEX index_device_port_deviceId ON device_port (deviceId);
+
+                CREATE TABLE port_scan (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    deviceId INTEGER NOT NULL REFERENCES device(id) ON DELETE CASCADE,
+                    requestId TEXT NOT NULL,
+                    startedAt INTEGER NOT NULL,
+                    finishedAt INTEGER,
+                    profile TEXT NOT NULL,
+                    fromPort INTEGER NOT NULL,
+                    toPort INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    checked INTEGER,
+                    openCount INTEGER,
+                    closedCount INTEGER,
+                    timeouts INTEGER,
+                    errors INTEGER,
+                    failureCode TEXT
+                );
+                CREATE INDEX index_port_scan_deviceId ON port_scan (deviceId);
+                """)
+        }
         return migrator
     }
 }
@@ -152,3 +195,9 @@ extension IpHistoryRecord: FetchableRecord {}
 extension DeviceNameRecord: FetchableRecord {}
 extension DeviceServiceRecord: FetchableRecord {}
 extension DeviceAttrRecord: FetchableRecord {}
+extension PortScanRecord: FetchableRecord {}
+extension PortScanRecord.Profile: DatabaseValueConvertible {}
+
+extension DevicePortRecord: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "device_port"
+}

@@ -2,7 +2,7 @@ import Foundation
 @testable import ScannerCore
 import Testing
 
-/// Перенос `RecognitionTest` из Android-проекта. Тест портов и веб-проб — на этапе 7.
+/// Перенос `RecognitionTest` из Android-проекта.
 struct RecognitionTests {
     private let recognizer = Recognizer.standard
 
@@ -67,6 +67,29 @@ struct RecognitionTests {
         #expect(type("AppleTV11,1") == "TV")
         #expect(type("Macmini9,1") == "COMPUTER")
         #expect(recognizer.recognize(DeviceFacts(attrs: [attr(.mdns, .model, "MacBookPro16,1")])).model == "MacBookPro16,1")
+    }
+
+    /// `ports and web probes are hints` из `EnrichmentTest` Android.
+    @Test func portsAndWebProbesAreHints() {
+        func facts(vendor: String? = nil, attrs: [DeviceAttrRecord] = [], ports: [(Int, [String])]) -> DeviceFacts {
+            DeviceFacts(vendor: vendor, attrs: attrs, openPorts: Set(ports.map(\.0)), webTexts: ports.flatMap(\.1))
+        }
+        // Только порт печати — принтер со средней уверенностью.
+        let printer = recognizer.recognize(facts(ports: [(9100, [])]))
+        #expect(printer.type == "PRINTER")
+        #expect(printer.confidence == .medium)
+        // Веб-интерфейс Synology — NAS с высокой.
+        let nas = recognizer.recognize(facts(ports: [(5000, ["nginx", "HOME-NAS - Synology NAS"]), (22, [])]))
+        #expect(nas.type == "NAS")
+        #expect(nas.confidence == .high)
+        #expect(recognizer.recognize(facts(ports: [(5001, ["Synology Inc."])])).type == "NAS")
+        // SSH сам по себе — слабая подсказка, а Raspberry Pi с Home Assistant остаётся компьютером.
+        #expect(recognizer.recognize(facts(ports: [(22, [])])).confidence == .low)
+        let rpi = recognizer.recognize(facts(vendor: "Raspberry Pi Trading Ltd", ports: [(22, []), (8123, [])]))
+        #expect(rpi.type == "COMPUTER")
+        // Порт сам не перебивает сильный признак: Mac с AirPlay остаётся ноутбуком.
+        let mac = recognizer.recognize(facts(attrs: [attr(.mdns, .model, "MacBookPro16,1")], ports: [(7000, ["AirTunes/960.13.1"])]))
+        #expect(mac.type == "LAPTOP")
     }
 
     @Test func synologyNasWinsOverWindowsLikeSignals() {
