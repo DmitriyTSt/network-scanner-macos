@@ -14,7 +14,10 @@ let package = Package(
         .package(url: "https://github.com/groue/GRDB.swift.git", exact: "7.12.1"),
     ],
     targets: [
-        .target(name: "ScannerCore", resources: [.copy("Resources/oui.tsv")]),
+        .target(name: "ScannerCore", resources: [
+            .copy("Resources/oui.tsv"),
+            .copy("Resources/recognition_rules.json"),
+        ]),
         .target(name: "ScannerNet", dependencies: ["ScannerCore"]),
         .target(name: "ScannerData", dependencies: [
             "ScannerCore",

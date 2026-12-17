@@ -14,10 +14,9 @@ struct FullScanOffer: View {
                 .foregroundStyle(.tint)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Полный скан · ~20 с")
+                Text("Полный скан · ~25 с")
                     .font(.headline)
-                // UPnP и WS-Discovery добавятся на этапе 6, тогда текст расширится.
-                Text("Найдёт больше имён и сервисов (mDNS, NetBIOS) и повторно опросит спящие устройства. Порты не сканируются.")
+                Text("Найдёт больше имён, моделей и сервисов (mDNS, NetBIOS, UPnP, WS-Discovery) и повторно опросит спящие устройства. Порты не сканируются.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

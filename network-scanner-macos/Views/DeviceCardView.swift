@@ -33,6 +33,7 @@ private struct DeviceCard: View {
         Form {
             if let other = snapshot.mergeSuggestion(for: item) { suggestion(other) }
             main
+            RecognitionSection(item: item)
             DeviceNamesSections(item: item)
             PingSection(item: item, network: snapshot.network)
             if let details {

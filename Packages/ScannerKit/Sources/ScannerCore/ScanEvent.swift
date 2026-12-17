@@ -19,6 +19,62 @@ public enum DeviceInfo: Hashable, Sendable {
     case mdns(MdnsInfo)
     /// Имя компьютера и рабочая группа из NBSTAT.
     case netbios(name: String?, workgroup: String?)
+    /// Заголовок SERVER ответа SSDP.
+    case ssdp(server: String)
+    /// Поля описания устройства UPnP.
+    case upnp(UpnpInfo)
+    /// Типы из ProbeMatch или метаданные из WS-Transfer Get.
+    case wsd(WsdInfo)
+}
+
+/// Описание устройства UPnP: первые непустые элементы документа по LOCATION.
+public struct UpnpInfo: Hashable, Sendable {
+    public var friendlyName: String?
+    public var manufacturer: String?
+    public var model: String?
+    public var modelNumber: String?
+    public var modelDescription: String?
+    public var deviceType: String?
+
+    public init(
+        friendlyName: String? = nil, manufacturer: String? = nil, model: String? = nil, modelNumber: String? = nil,
+        modelDescription: String? = nil, deviceType: String? = nil
+    ) {
+        self.friendlyName = friendlyName
+        self.manufacturer = manufacturer
+        self.model = model
+        self.modelNumber = modelNumber
+        self.modelDescription = modelDescription
+        self.deviceType = deviceType
+    }
+
+    var fields: [String?] { [friendlyName, manufacturer, model, modelNumber, modelDescription, deviceType] }
+    public var isEmpty: Bool { fields.allSatisfy { $0 == nil } }
+}
+
+/// Что узел сообщил по WS-Discovery: типы из ProbeMatch либо метаданные из WS-Transfer Get.
+public struct WsdInfo: Hashable, Sendable {
+    /// «wsdp:Device pub:Computer» по отдельности.
+    public var types: [String]
+    public var friendlyName: String?
+    public var manufacturer: String?
+    public var model: String?
+    /// Windows: «DESKTOP-AB12/Workgroup:WORKGROUP».
+    public var computer: String?
+
+    public init(
+        types: [String] = [], friendlyName: String? = nil, manufacturer: String? = nil, model: String? = nil,
+        computer: String? = nil
+    ) {
+        self.types = types
+        self.friendlyName = friendlyName
+        self.manufacturer = manufacturer
+        self.model = model
+        self.computer = computer
+    }
+
+    var fields: [String?] { [friendlyName, manufacturer, model, computer] }
+    public var isEmpty: Bool { types.isEmpty && fields.allSatisfy { $0 == nil } }
 }
 
 /// Что узел сообщил о себе по mDNS/DNS-SD. Перенос полей `device_info` из `nodemcu/src/enricher.cpp`.
@@ -71,6 +127,11 @@ public struct ScanProgress: Hashable, Sendable {
         case wake
         case rtt
         case reverseDNS, mdns, netbios
+        case ssdp
+        /// Загрузка описаний по LOCATION.
+        case upnp
+        /// Probe и WS-Transfer Get.
+        case wsd
     }
 
     public let stage: Stage

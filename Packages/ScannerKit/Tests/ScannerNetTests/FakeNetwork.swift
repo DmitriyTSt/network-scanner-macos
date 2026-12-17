@@ -32,6 +32,12 @@ final class FakeNetwork: ScanTransport, @unchecked Sendable {
     private(set) var udpSent: [UdpPacket] = []
     private var channels: [FakeUdpChannel] = []
 
+    /// HTTP-серверы узлов. `nil` — соединение отклонено.
+    var tcpServer: (IPv4Address, UInt16) -> FakeTcpServer? = { _, _ in nil }
+    private(set) var tcpRequests: [(address: IPv4Address, port: UInt16, request: String)] = []
+    fileprivate(set) var openTCP = 0
+    private(set) var maxOpenTCP = 0
+
     private(set) var echoes: [(sequence: UInt16, at: TimeInterval)] = []
     private(set) var discoveries: [IPv4Address] = []
     private(set) var now: TimeInterval = 0
@@ -110,6 +116,17 @@ final class FakeNetwork: ScanTransport, @unchecked Sendable {
         return channel
     }
 
+    func connectTCP(to address: IPv4Address, port: UInt16) -> (any TcpConnection)? {
+        guard let server = tcpServer(address, port) else { return nil }
+        openTCP += 1
+        maxOpenTCP = max(maxOpenTCP, openTCP)
+        return FakeTcpConnection(network: self, address: address, port: port, server: server)
+    }
+
+    fileprivate func received(_ request: [UInt8], at address: IPv4Address, port: UInt16) {
+        tcpRequests.append((address, port, String(decoding: request, as: UTF8.self)))
+    }
+
     /// Пакет, который сам приходит в группу mDNS, без запроса.
     func announce(_ datagram: Datagram, at time: TimeInterval) {
         for channel in channels where channel.isGroup { channel.pending.append((time, datagram)) }
@@ -163,6 +180,60 @@ final class FakeUdpChannel: UdpChannel {
         let ready = pending.filter { $0.at <= network.now }.map(\.datagram)
         pending.removeAll { $0.at <= network.now }
         return ready
+    }
+}
+
+struct FakeTcpServer {
+    /// `nil` — соединение так и не установится.
+    var connectDelay: TimeInterval? = 0.01
+    var responseDelay: TimeInterval = 0.02
+    /// Сколько байт отдаётся за одно чтение.
+    var chunk = 4096
+    /// Закрыть соединение после ответа.
+    var closes = true
+    var response: (String) -> [UInt8]
+}
+
+final class FakeTcpConnection: TcpConnection {
+    unowned let network: FakeNetwork
+    let address: IPv4Address
+    let port: UInt16
+    let server: FakeTcpServer
+    private let openedAt: TimeInterval
+    private var request: [UInt8] = []
+    private var answer: [UInt8]?
+    private var answeredAt: TimeInterval = 0
+
+    init(network: FakeNetwork, address: IPv4Address, port: UInt16, server: FakeTcpServer) {
+        self.network = network
+        self.address = address
+        self.port = port
+        self.server = server
+        openedAt = network.now
+    }
+
+    deinit { network.openTCP -= 1 }
+
+    func isConnected() -> Bool? {
+        guard let delay = server.connectDelay, network.now >= openedAt + delay else { return nil }
+        return true
+    }
+
+    func send(_ bytes: ArraySlice<UInt8>) -> Int? {
+        request += bytes
+        network.received(request, at: address, port: port)
+        answer = server.response(String(decoding: request, as: UTF8.self))
+        answeredAt = network.now + server.responseDelay
+        return bytes.count
+    }
+
+    func receive() -> TcpRead {
+        guard var answer, network.now >= answeredAt else { return .pending }
+        if answer.isEmpty { return server.closes ? .closed : .pending }
+        let chunk = Array(answer.prefix(server.chunk))
+        answer.removeFirst(chunk.count)
+        self.answer = answer
+        return .data(chunk)
     }
 }
 

@@ -92,6 +92,13 @@ final class SystemScanTransport: ScanTransport {
         return SystemUdpChannel(socket: socket)
     }
 
+    func connectTCP(to address: IPv4Address, port: UInt16) -> (any TcpConnection)? {
+        guard let socket = try? Socket(type: SOCK_STREAM, interfaceIndex: index) else { return nil }
+        let error = socket.connect(to: address, port: port)
+        guard error == 0 || error == EINPROGRESS else { return nil }
+        return SystemTcpConnection(socket: socket)
+    }
+
     private func result(_ error: Int32) -> SendResult {
         Self.result(error)
     }
@@ -117,6 +124,39 @@ private final class SystemUdpChannel: UdpChannel {
     }
 
     func receive() -> [Datagram] { socket.receiveAll() }
+}
+
+private final class SystemTcpConnection: TcpConnection {
+    private let socket: Socket
+
+    init(socket: Socket) {
+        self.socket = socket
+    }
+
+    func isConnected() -> Bool? {
+        var descriptor = pollfd(fd: socket.descriptor, events: Int16(POLLOUT), revents: 0)
+        let ready = poll(&descriptor, 1, 0)
+        if ready < 0 { return errno == EINTR ? nil : false }
+        if ready == 0 { return nil }
+        var error: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(socket.descriptor, SOL_SOCKET, SO_ERROR, &error, &length) == 0 else { return false }
+        return error == 0
+    }
+
+    func send(_ bytes: ArraySlice<UInt8>) -> Int? {
+        let sent = bytes.withUnsafeBytes { Darwin.send(socket.descriptor, $0.baseAddress, $0.count, 0) }
+        if sent >= 0 { return sent }
+        return errno == EAGAIN || errno == EINTR ? 0 : nil
+    }
+
+    func receive() -> TcpRead {
+        var buffer = [UInt8](repeating: 0, count: 16384)
+        let count = recv(socket.descriptor, &buffer, buffer.count, 0)
+        if count > 0 { return .data(Array(buffer[..<count])) }
+        if count == 0 { return .closed }
+        return errno == EAGAIN || errno == EINTR ? .pending : .failed
+    }
 }
 
 enum MonotonicTime {

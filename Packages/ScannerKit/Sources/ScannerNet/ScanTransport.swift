@@ -27,6 +27,28 @@ protocol ScanTransport: AnyObject {
     /// UDP-сокет на обычном порту для запросов DNS, mDNS и NetBIOS.
     /// - Parameter mdnsGroup: вместо этого слушать группу 224.0.0.251:5353 вместе с системой.
     func openUDP(mdnsGroup: Bool) throws -> any UdpChannel
+
+    /// Неблокирующее TCP-соединение для описаний UPnP и WS-Transfer Get. `nil` — сокет не открылся
+    /// или узел сразу отказал.
+    func connectTCP(to address: IPv4Address, port: UInt16) -> (any TcpConnection)?
+}
+
+/// TCP-соединение этапа. Закрывается вместе с объектом.
+protocol TcpConnection: AnyObject {
+    /// `nil` — ещё устанавливается, `false` — не удалось.
+    func isConnected() -> Bool?
+    /// Сколько байт ушло. `nil` — ошибка.
+    func send(_ bytes: ArraySlice<UInt8>) -> Int?
+    func receive() -> TcpRead
+}
+
+enum TcpRead: Equatable {
+    case data([UInt8])
+    /// Пока ничего нет.
+    case pending
+    /// Узел закрыл соединение.
+    case closed
+    case failed
 }
 
 /// UDP-сокет этапа: отправка и накопленные ответы. Закрывается вместе с объектом.

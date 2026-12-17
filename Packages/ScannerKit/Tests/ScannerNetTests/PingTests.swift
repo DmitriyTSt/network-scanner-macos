@@ -118,4 +118,5 @@ private final class RealTimeNetwork: ScanTransport, @unchecked Sendable {
     func receiveEchoes() -> [EchoReply] { [] }
     func receiveRefusals() -> [IPv4Address] { [] }
     func openUDP(mdnsGroup: Bool) throws -> any UdpChannel { throw Socket.OpenError() }
+    func connectTCP(to address: IPv4Address, port: UInt16) -> (any TcpConnection)? { nil }
 }

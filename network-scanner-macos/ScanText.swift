@@ -32,6 +32,9 @@ extension ScanProgress.Stage {
         case .reverseDNS: String(localized: "Имена DNS")
         case .mdns: String(localized: "mDNS/Bonjour")
         case .netbios: String(localized: "NetBIOS")
+        case .ssdp: String(localized: "SSDP")
+        case .upnp: String(localized: "Описания UPnP")
+        case .wsd: String(localized: "WS-Discovery")
         }
     }
 }

@@ -49,6 +49,22 @@ struct EnrichmentTests {
         #expect(e.attrs == [.init(key: .workgroup, value: "WORKGROUP")])
         #expect(EnrichmentParser.parse(.icmp(rtt: 1)).isEmpty)
     }
+
+    @Test func upnpAndWsd() {
+        let up = EnrichmentParser.parse(.upnp(UpnpInfo(
+            friendlyName: "RT-AX58U-1A2C", manufacturer: "ASUSTeK", model: "ASUS Wireless Router", modelNumber: "RT-AX58U",
+            deviceType: "urn:schemas-upnp-org:device:InternetGatewayDevice:1"
+        )))
+        #expect(up.names == [.init(kind: .friendly, value: "RT-AX58U-1A2C")])
+        #expect(up.attrs.count == 4)
+        let wsd = EnrichmentParser.parse(.wsd(WsdInfo(types: ["wsdp:Device", "pub:Computer"], computer: "DESKTOP-AB12/Workgroup:HOME")))
+        #expect(wsd.names.contains(.init(kind: .computer, value: "DESKTOP-AB12")))
+        #expect(wsd.attrs.contains(.init(key: .wsdTypes, value: "wsdp:Device pub:Computer")))
+        #expect(wsd.attrs.contains(.init(key: .workgroup, value: "HOME")))
+        // Без группы — только имя компьютера.
+        #expect(EnrichmentParser.parse(.wsd(WsdInfo(computer: "PC"))).attrs.isEmpty)
+        #expect(EnrichmentParser.parse(.ssdp(server: " Linux/3.4  UPnP/1.0 ")).attrs == [.init(key: .server, value: "Linux/3.4 UPnP/1.0")])
+    }
 }
 
 struct NameChooserTests {

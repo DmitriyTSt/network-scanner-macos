@@ -49,9 +49,10 @@ extension DeviceItem {
     /// Имя с MAC: два «неизвестных» устройства иначе не различить.
     var titleWithMac: String { device.mac.map { "\(title) (\($0))" } ?? title }
 
-    var typeTitle: String { device.deviceType?.title ?? String(localized: "Тип не задан") }
+    /// Тип пользователя, иначе автоматический при средней и высокой уверенности.
+    var typeTitle: String { shownType?.title ?? String(localized: "Тип не задан") }
 
-    var symbolName: String { device.deviceType?.symbolName ?? DeviceType.unknownSymbolName }
+    var symbolName: String { shownType?.symbolName ?? DeviceType.unknownSymbolName }
 
     var hasRandomMac: Bool { device.mac?.isRandom == true }
 

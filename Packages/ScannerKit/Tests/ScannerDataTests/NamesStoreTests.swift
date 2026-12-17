@@ -151,4 +151,39 @@ struct NamesStoreTests {
         #expect(try await queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM device_name") } == 1)
         #expect(try await queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM device") } == 1)
     }
+    @Test func gatewayIsRecognizedAndUserTypeWins() async throws {
+        try await record([
+            .started(interface), .found(ip(1), mac(1)), .found(ip(7), mac(7)),
+            .info(ip(1), mac(1), .upnp(UpnpInfo(
+                friendlyName: "Роутер", manufacturer: "Example", model: "Example Router", modelNumber: "XR-100",
+                deviceType: "urn:schemas-upnp-org:device:InternetGatewayDevice:1"
+            ))),
+            .info(ip(1), mac(1), .ssdp(server: "Linux/5.4 UPnP/1.0")),
+            .info(ip(7), mac(7), .wsd(WsdInfo(types: ["wsdp:Device", "pub:Computer"], computer: "DESKTOP-AB12/Workgroup:HOME"))),
+            .finished(.done),
+        ])
+        let router = try #require(try await snapshot().items.first { $0.device.currentIp == ip(1) })
+        #expect(router.recognition?.type == "ROUTER")
+        #expect(router.recognition?.confidence == .high)
+        #expect(router.recognition?.model == "XR-100")
+        #expect(router.shownType == .router)
+        #expect(router.shownName == "Роутер")
+        let pc = try #require(try await snapshot().items.first { $0.device.currentIp == ip(7) })
+        #expect(pc.recognition?.type == "COMPUTER")
+        #expect(pc.shownName == "DESKTOP-AB12")
+        #expect(pc.attr(.workgroup) == "HOME")
+
+        // Тип пользователя важнее, а автоматический остаётся виден.
+        try await store.saveUserFields(of: router.id, name: nil, type: .nas, note: nil)
+        let edited = try #require(try await snapshot().items.first { $0.id == router.id })
+        #expect(edited.shownType == .nas)
+        #expect(edited.recognition?.type == "ROUTER")
+    }
+
+    @Test func unknownDeviceHasNoType() async throws {
+        try await record([.started(interface), .found(ip(9), mac(9)), .finished(.done)])
+        let item = try #require(try await snapshot().items.first)
+        #expect(item.recognition?.type == nil)
+        #expect(item.shownType == nil)
+    }
 }

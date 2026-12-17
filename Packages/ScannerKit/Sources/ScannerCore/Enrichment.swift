@@ -65,6 +65,9 @@ extension DeviceInfo {
         case .dns: .dns
         case .mdns: .mdns
         case .netbios: .netbios
+        case .ssdp: .ssdp
+        case .upnp: .upnp
+        case .wsd: .wsd
         }
     }
 }
@@ -118,6 +121,29 @@ public enum EnrichmentParser {
         case let .netbios(computer, workgroup):
             name(.netbios, computer)
             attr(.workgroup, workgroup)
+        case let .ssdp(server):
+            attr(.server, server)
+        case let .upnp(upnp):
+            name(.friendly, upnp.friendlyName)
+            attr(.manufacturer, upnp.manufacturer)
+            attr(.model, upnp.model)
+            attr(.modelNumber, upnp.modelNumber)
+            attr(.modelDescription, upnp.modelDescription)
+            attr(.deviceType, upnp.deviceType)
+        case let .wsd(wsd):
+            let types = wsd.types.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            if !types.isEmpty { result.attrs.append(.init(key: .wsdTypes, value: types.joined(separator: " "))) }
+            name(.friendly, wsd.friendlyName)
+            attr(.manufacturer, wsd.manufacturer)
+            attr(.model, wsd.model)
+            // Windows: «DESKTOP-AB12/Workgroup:WORKGROUP» или «PC/Domain:CORP».
+            if let computer = wsd.computer {
+                let parts = computer.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+                name(.computer, String(parts[0]))
+                if parts.count > 1, let colon = parts[1].firstIndex(of: ":") {
+                    attr(.workgroup, String(parts[1][parts[1].index(after: colon)...]))
+                }
+            }
         }
         result.names = result.names.uniqued()
         result.services = result.services.uniqued()

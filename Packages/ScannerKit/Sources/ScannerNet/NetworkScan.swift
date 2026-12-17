@@ -41,10 +41,28 @@ enum ScanTiming {
     static let mdnsQuestionsPerPacket = 10
     static let netbiosWindow = 32
     static let netbiosTimeout = 1.0
+
+    // SSDP, UPnP, WS-Discovery.
+    static let ssdpCollect = 3.0
+    static let ssdpRepeat = 0.5
+    static let wsdPort: UInt16 = 3702
+    static let wsdCollect = 3.0
+    static let wsdRepeat = 0.3
+    /// В событие идёт не больше шести типов WSD, как в прошивке.
+    static let wsdMaxTypes = 6
+    /// Сколько узлов SSDP и WSD запоминается для запросов по HTTP. В прошивке 24 и 8 из-за памяти платы.
+    static let discoveryMaxHosts = 64
+    /// Адрес длиннее не запрашивается, как в прошивке.
+    static let locationCapacity = 96
+    static let endpointCapacity = 64
+    static let httpConnect = 1.5
+    static let httpTotal = 3.0
+    static let httpMaxBytes = 32768
+    static let httpParallel = 8
 }
 
 /// Скан подсети. Порядок — как в `nodemcu/src/scanner.cpp` и `enricher.cpp`: ARP-проход, повторы,
-/// пробуждение известных устройств, ICMP RTT, имена. Полный режим отличается числом повторов,
+/// пробуждение известных устройств, ICMP RTT, имена, SSDP и UPnP, WS-Discovery. Полный режим отличается числом повторов,
 /// пробуждением и источниками имён.
 final class NetworkScan {
     var interface: NetworkInterface
@@ -124,6 +142,8 @@ final class NetworkScan {
         if mode == .full {
             try await mdns()
             try await netbios()
+            try await upnp(ssdp())
+            try await wsdGet(wsd())
         }
     }
 

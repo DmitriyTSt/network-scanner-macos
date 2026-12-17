@@ -123,6 +123,13 @@ public struct InfoDeduplicator: Sendable {
             // Порт уточняет SRV: экземпляр без порта и с портом — разные наблюдения.
             novel.services = mdns.services.filter { insert([ip, "ms", $0.type, $0.name, $0.port.map(String.init) ?? ""]) }
             return novel.isEmpty ? nil : .mdns(novel)
+        case let .ssdp(server):
+            return insert([ip, "ss", server]) ? info : nil
+        case let .upnp(upnp):
+            return insert([ip, "up"] + upnp.fields.map { $0 ?? "" }) ? info : nil
+        case let .wsd(wsd):
+            // Типы из ProbeMatch и метаданные из Get приходят разными событиями, как в прошивке.
+            return insert([ip, "wt", wsd.types.joined(separator: " ")] + wsd.fields.map { $0 ?? "" }) ? info : nil
         }
     }
 

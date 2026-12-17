@@ -25,6 +25,8 @@ public struct DeviceItem: Hashable, Sendable, Identifiable {
     public var attrs: [DeviceAttrRecord] = []
     /// Имя из сетевых по правилам `NameChooser`.
     public var autoName: AutoName?
+    /// Тип и модель по правилам `Recognizer`.
+    public var recognition: Recognition?
 
     public var id: Int64 { device.id }
 
@@ -33,6 +35,12 @@ public struct DeviceItem: Hashable, Sendable, Identifiable {
 
     /// Найдено в последнем или идущем скане.
     public var isActive: Bool { presence == .found || presence == .new }
+
+    /// Автоматический тип для значка: только при средней и высокой уверенности.
+    public var confidentAutoType: DeviceType? { recognition?.confidentType }
+
+    /// Тип пользователя, иначе уверенный автоматический.
+    public var shownType: DeviceType? { device.deviceType ?? confidentAutoType }
 
     /// Имя пользователя, иначе автоматическое.
     public var shownName: String? { device.userName.flatMap { $0.isEmpty ? nil : $0 } ?? autoName?.value }
@@ -195,13 +203,23 @@ struct NetworkContents: Equatable {
     let services: [Int64: [DeviceServiceRecord]]
     let attrs: [Int64: [DeviceAttrRecord]]
 
-    func snapshot(vendors: OuiDatabase) -> NetworkSnapshot {
+    func snapshot(vendors: OuiDatabase, recognizer: Recognizer = .standard) -> NetworkSnapshot {
         let items = devices.map { device in
             let names = (names[device.id] ?? []).sorted { ($0.lastSeenAt, $1.value) > ($1.lastSeenAt, $0.value) }
             let attrs = (attrs[device.id] ?? []).sorted { ($0.key, $0.source) < ($1.key, $1.source) }
+            let services = (services[device.id] ?? []).sorted { ($0.type, $0.name) < ($1.type, $1.name) }
+            let vendor = vendors.vendor(of: device.mac)
+            let facts = DeviceFacts(
+                vendor: vendor,
+                randomMac: device.mac?.isRandom == true,
+                isGateway: network.gateway != nil && network.gateway == device.currentIp,
+                names: names,
+                services: services,
+                attrs: attrs
+            )
             return DeviceItem(
                 device: device,
-                vendor: vendors.vendor(of: device.mac),
+                vendor: vendor,
                 presence: lastScan.map {
                     HistoryMerger.presence(
                         of: device, lastScan: $0, foundInLast: found.contains(device.id), lastScanIsFirst: scanCount <= 1
@@ -209,9 +227,10 @@ struct NetworkContents: Equatable {
                 },
                 ips: HistoryMerger.currentIps(of: device, observed: ips[device.id] ?? []),
                 names: names,
-                services: (services[device.id] ?? []).sorted { ($0.type, $0.name) < ($1.type, $1.name) },
+                services: services,
                 attrs: attrs,
-                autoName: NameChooser.pick(names, attrs: attrs)
+                autoName: NameChooser.pick(names, attrs: attrs),
+                recognition: recognizer.recognize(facts)
             )
         }
         return NetworkSnapshot(

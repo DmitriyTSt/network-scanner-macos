@@ -262,7 +262,7 @@ struct NameStagesTests {
         let netbios = infos(events).filter { $0.info.source == .netbios }
         #expect(netbios.map(\.address) == [ip(5)])
         #expect(netbios.first?.info == .netbios(name: "HOME-PC", workgroup: "WORKGROUP"))
-        #expect(stages(events).suffix(3) == [.reverseDNS, .mdns, .netbios])
+        #expect(stages(events).suffix(5) == [.reverseDNS, .mdns, .netbios, .ssdp, .wsd])
     }
 
     // MARK: - Повторы и пробуждение
