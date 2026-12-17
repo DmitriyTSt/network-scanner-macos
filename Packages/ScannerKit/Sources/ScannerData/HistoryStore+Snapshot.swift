@@ -18,6 +18,13 @@ public struct DeviceItem: Hashable, Sendable, Identifiable {
     public let presence: HistoryMerger.Presence?
     /// IP из последнего скана, где устройство найдено. Первый — `device.currentIp`, остальные по возрастанию.
     public let ips: [IPv4Address]
+    /// Сетевые имена, свежие первыми.
+    public var names: [DeviceNameRecord] = []
+    /// Сервисы по типу и имени.
+    public var services: [DeviceServiceRecord] = []
+    public var attrs: [DeviceAttrRecord] = []
+    /// Имя из сетевых по правилам `NameChooser`.
+    public var autoName: AutoName?
 
     public var id: Int64 { device.id }
 
@@ -27,8 +34,13 @@ public struct DeviceItem: Hashable, Sendable, Identifiable {
     /// Найдено в последнем или идущем скане.
     public var isActive: Bool { presence == .found || presence == .new }
 
-    /// Имя, которое дал пользователь. Автоматические имена появятся на этапе 5.
-    public var shownName: String? { device.userName.flatMap { $0.isEmpty ? nil : $0 } }
+    /// Имя пользователя, иначе автоматическое.
+    public var shownName: String? { device.userName.flatMap { $0.isEmpty ? nil : $0 } ?? autoName?.value }
+
+    /// Модель или производитель, которые устройство сообщило о себе.
+    public func attr(_ key: AttrKey) -> String? {
+        attrs.filter { $0.key == key.rawValue }.max { $0.lastSeenAt < $1.lastSeenAt }?.value
+    }
 }
 
 public struct NetworkSnapshot: Hashable, Sendable {
@@ -138,6 +150,12 @@ extension HistoryStore {
             WHERE d.networkId = ?
               AND o.scanId = (SELECT MAX(o2.scanId) FROM observation o2 WHERE o2.deviceId = o.deviceId)
             """, arguments: [networkId])
+        func rows<Record: FetchableRecord>(_ table: String) throws -> [Int64: [Record]] {
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT t.* FROM \(table) t JOIN device d ON d.id = t.deviceId WHERE d.networkId = ?
+                """, arguments: [networkId])
+            return try Dictionary(grouping: rows, by: { $0["deviceId"] as Int64 }).mapValues { try $0.map(Record.init(row:)) }
+        }
         return NetworkContents(
             network: network,
             lastScan: lastScan,
@@ -150,7 +168,10 @@ extension HistoryStore {
             found: try lastScan.map {
                 try Int64.fetchSet(db, sql: "SELECT deviceId FROM observation WHERE scanId = ?", arguments: [$0.id])
             } ?? [],
-            ips: Dictionary(grouping: ips, by: { $0["deviceId"] }).mapValues { $0.map { $0["ip"] } }
+            ips: Dictionary(grouping: ips, by: { $0["deviceId"] }).mapValues { $0.map { $0["ip"] } },
+            names: try rows("device_name"),
+            services: try rows("device_service"),
+            attrs: try rows("device_attr")
         )
     }
 
@@ -170,10 +191,15 @@ struct NetworkContents: Equatable {
     let devices: [DeviceRecord]
     let found: Set<Int64>
     let ips: [Int64: [IPv4Address]]
+    let names: [Int64: [DeviceNameRecord]]
+    let services: [Int64: [DeviceServiceRecord]]
+    let attrs: [Int64: [DeviceAttrRecord]]
 
     func snapshot(vendors: OuiDatabase) -> NetworkSnapshot {
         let items = devices.map { device in
-            DeviceItem(
+            let names = (names[device.id] ?? []).sorted { ($0.lastSeenAt, $1.value) > ($1.lastSeenAt, $0.value) }
+            let attrs = (attrs[device.id] ?? []).sorted { ($0.key, $0.source) < ($1.key, $1.source) }
+            return DeviceItem(
                 device: device,
                 vendor: vendors.vendor(of: device.mac),
                 presence: lastScan.map {
@@ -181,7 +207,11 @@ struct NetworkContents: Equatable {
                         of: device, lastScan: $0, foundInLast: found.contains(device.id), lastScanIsFirst: scanCount <= 1
                     )
                 },
-                ips: HistoryMerger.currentIps(of: device, observed: ips[device.id] ?? [])
+                ips: HistoryMerger.currentIps(of: device, observed: ips[device.id] ?? []),
+                names: names,
+                services: (services[device.id] ?? []).sorted { ($0.type, $0.name) < ($1.type, $1.name) },
+                attrs: attrs,
+                autoName: NameChooser.pick(names, attrs: attrs)
             )
         }
         return NetworkSnapshot(

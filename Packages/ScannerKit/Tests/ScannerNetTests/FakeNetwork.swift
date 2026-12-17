@@ -27,6 +27,11 @@ final class FakeNetwork: ScanTransport, @unchecked Sendable {
     /// Сколько ждать ответа на echo с данным номером. `nil` — ответа не будет.
     var echoDelay: (UInt16) -> TimeInterval? = { _ in 0.004 }
 
+    /// Ответы на UDP-запрос. `multicast` уходит слушателям группы mDNS, остальные — отправителю.
+    var udpReply: (UdpPacket) -> [UdpReply] = { _ in [] }
+    private(set) var udpSent: [UdpPacket] = []
+    private var channels: [FakeUdpChannel] = []
+
     private(set) var echoes: [(sequence: UInt16, at: TimeInterval)] = []
     private(set) var discoveries: [IPv4Address] = []
     private(set) var now: TimeInterval = 0
@@ -99,9 +104,65 @@ final class FakeNetwork: ScanTransport, @unchecked Sendable {
         return refusals
     }
 
+    func openUDP(mdnsGroup: Bool) throws -> any UdpChannel {
+        let channel = FakeUdpChannel(network: self, isGroup: mdnsGroup)
+        channels.append(channel)
+        return channel
+    }
+
+    /// Пакет, который сам приходит в группу mDNS, без запроса.
+    func announce(_ datagram: Datagram, at time: TimeInterval) {
+        for channel in channels where channel.isGroup { channel.pending.append((time, datagram)) }
+    }
+
+    fileprivate func send(_ packet: UdpPacket, from channel: FakeUdpChannel) -> SendResult {
+        let result = sendResult(now)
+        guard result == .sent else { return result }
+        udpSent.append(packet)
+        for reply in udpReply(packet) {
+            let targets = reply.multicast ? channels.filter(\.isGroup) : [channel]
+            for target in targets { target.pending.append((now + reply.delay, reply.datagram)) }
+        }
+        return .sent
+    }
+
     private func resolve(_ address: IPv4Address) {
         if let confirmedAt = table[address]?.confirmedAt, wallClock - confirmedAt < reachableTime { return }
         if hosts[address]?.answersARP == true { answers.append((now + 0.05, address)) }
+    }
+}
+
+struct UdpPacket {
+    let to: IPv4Address
+    let port: UInt16
+    let bytes: [UInt8]
+    let at: TimeInterval
+}
+
+struct UdpReply {
+    var delay: TimeInterval = 0.02
+    let datagram: Datagram
+    var multicast = false
+}
+
+final class FakeUdpChannel: UdpChannel {
+    unowned let network: FakeNetwork
+    let isGroup: Bool
+    var pending: [(at: TimeInterval, datagram: Datagram)] = []
+
+    init(network: FakeNetwork, isGroup: Bool) {
+        self.network = network
+        self.isGroup = isGroup
+    }
+
+    func send(_ bytes: [UInt8], to address: IPv4Address, port: UInt16) -> SendResult {
+        network.send(UdpPacket(to: address, port: port, bytes: bytes, at: network.now), from: self)
+    }
+
+    func receive() -> [Datagram] {
+        let ready = pending.filter { $0.at <= network.now }.map(\.datagram)
+        pending.removeAll { $0.at <= network.now }
+        return ready
     }
 }
 

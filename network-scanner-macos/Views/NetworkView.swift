@@ -43,7 +43,7 @@ struct NetworkView: View {
                     .disabled(model.scan?.cancelRequested == true)
                     .help("Остановить сканирование. Найденные устройства останутся в списке.")
             } else if model.shownInterface != nil {
-                Button("Сканировать сеть", systemImage: "arrow.clockwise", action: model.requestScan)
+                Button("Сканировать сеть", systemImage: "arrow.clockwise", action: { model.requestScan() })
                     .disabled(!model.canRequestScan)
                     .help("Найти устройства в сети")
             }
@@ -122,7 +122,7 @@ struct NetworkView: View {
                 ContentUnavailableView {
                     Label("Сеть ещё не сканировалась", systemImage: "dot.radiowaves.left.and.right")
                 } actions: {
-                    Button("Сканировать сеть", action: model.requestScan)
+                    Button("Сканировать сеть", action: { model.requestScan() })
                         .disabled(!model.canRequestScan)
                 }
             }
@@ -156,7 +156,7 @@ struct NetworkView: View {
             } description: {
                 Text(verbatim: failure.text)
             } actions: {
-                Button("Сканировать снова", action: model.requestScan)
+                Button("Сканировать снова", action: { model.requestScan() })
                     .disabled(!model.canRequestScan)
             }
         }
@@ -200,8 +200,8 @@ private struct ScanPromptAlert: ViewModifier {
     func body(content: Content) -> some View {
         content.alert(title, isPresented: isPresented, presenting: model.scanPrompt) { prompt in
             switch prompt {
-            case .largeSubnet:
-                Button("Продолжить") { model.startScan() }
+            case let .largeSubnet(_, mode):
+                Button("Продолжить") { model.startScan(mode) }
                 Button("Отмена", role: .cancel) {}
             case .busy:
                 Button("Отменить текущую") { model.cancelOperation() }
@@ -209,7 +209,7 @@ private struct ScanPromptAlert: ViewModifier {
             }
         } message: { prompt in
             switch prompt {
-            case let .largeSubnet(hostCount):
+            case let .largeSubnet(hostCount, _):
                 Text("В подсети \(hostCount) адресов. Сканирование займёт больше времени и создаст больше трафика. Продолжить?")
             case let .busy(operation):
                 Text(verbatim: operation.busyText)

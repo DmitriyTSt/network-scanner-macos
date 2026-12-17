@@ -10,6 +10,8 @@ extension ScanState {
         case .running:
             if cancelRequested { return String(localized: "Отмена…") }
             guard let progress else { return String(localized: "Сканирование…") }
+            // У mDNS нет счётчика: ответы приходят сами.
+            guard progress.total > 0 else { return String(localized: "\(progress.stage.title) · найдено: \(count)") }
             return String(localized: "\(progress.stage.title): \(progress.completed) из \(progress.total) · найдено: \(count)")
         case .finished(.done): return String(localized: "Найдено устройств: \(count)")
         case .finished(.cancelled): return String(localized: "Отменено: \(count) уст. (неполный)")
@@ -22,8 +24,14 @@ extension ScanProgress.Stage {
     var title: String {
         switch self {
         case .discovery: String(localized: "ARP-обнаружение")
+        case let .discoveryRetry(pass, passes) where passes > 1:
+            String(localized: "Повторный ARP (проход \(pass) из \(passes))")
         case .discoveryRetry: String(localized: "Повторный ARP")
+        case .wake: String(localized: "Проверка известных устройств")
         case .rtt: String(localized: "ICMP: время отклика")
+        case .reverseDNS: String(localized: "Имена DNS")
+        case .mdns: String(localized: "mDNS/Bonjour")
+        case .netbios: String(localized: "NetBIOS")
         }
     }
 }

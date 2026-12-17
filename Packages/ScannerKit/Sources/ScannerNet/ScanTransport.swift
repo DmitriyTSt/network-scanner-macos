@@ -23,6 +23,28 @@ protocol ScanTransport: AnyObject {
 
     func receiveEchoes() -> [EchoReply]
     func receiveRefusals() -> [IPv4Address]
+
+    /// UDP-сокет на обычном порту для запросов DNS, mDNS и NetBIOS.
+    /// - Parameter mdnsGroup: вместо этого слушать группу 224.0.0.251:5353 вместе с системой.
+    func openUDP(mdnsGroup: Bool) throws -> any UdpChannel
+}
+
+/// UDP-сокет этапа: отправка и накопленные ответы. Закрывается вместе с объектом.
+protocol UdpChannel: AnyObject {
+    func send(_ bytes: [UInt8], to address: IPv4Address, port: UInt16) -> SendResult
+    func receive() -> [Datagram]
+}
+
+struct Datagram: Sendable {
+    let address: IPv4Address
+    let port: UInt16
+    let bytes: [UInt8]
+}
+
+/// Адреса и порты mDNS.
+enum Mdns {
+    static let group = IPv4Address(rawValue: 0xE000_00FB) // 224.0.0.251
+    static let port: UInt16 = 5353
 }
 
 extension ScanTransport {

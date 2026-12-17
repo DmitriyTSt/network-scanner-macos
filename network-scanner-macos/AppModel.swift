@@ -71,9 +71,12 @@ final class AppModel {
     var scanPrompt: ScanPrompt?
 
     enum ScanPrompt {
-        case largeSubnet(hostCount: Int)
+        case largeSubnet(hostCount: Int, mode: ScanRecord.Mode)
         case busy(Operation)
     }
+
+    /// Скан, после которого пользователь скрыл предложение полного скана.
+    var dismissedFullScanOfferID: Int64?
 
     private var details: DeviceDetails?
     private var snapshot: NetworkSnapshot?
@@ -344,15 +347,21 @@ final class AppModel {
     var canRequestScan: Bool { shownInterface != nil && !isScanning }
 
     /// Скан по просьбе пользователя: сначала то, о чём нужно спросить или предупредить.
-    func requestScan() {
+    func requestScan(_ mode: ScanRecord.Mode = .quick) {
         guard canRequestScan, let interface = currentInterface else { return }
         if let operation {
             scanPrompt = .busy(operation)
         } else if ScanLimits.needsConfirmation(for: interface) {
-            scanPrompt = .largeSubnet(hostCount: interface.subnet?.hostCount ?? 0)
+            scanPrompt = .largeSubnet(hostCount: interface.subnet?.hostCount ?? 0, mode: mode)
         } else {
-            startScan()
+            startScan(mode)
         }
+    }
+
+    /// После быстрого скана предлагается дополнить сведения полным. «Скрыть» действует до следующего скана.
+    func showsFullScanOffer(for snapshot: NetworkSnapshot) -> Bool {
+        guard let last = snapshot.lastScan, shownInterface != nil, !isScanning else { return false }
+        return last.mode == .quick && last.status != .running && last.id != dismissedFullScanOfferID
     }
 
     /// Скан этого запуска, если он относится к показанной сети.
@@ -363,15 +372,17 @@ final class AppModel {
         return scan.interface.isSameNetwork(as: shownInterface) ? scan : nil
     }
 
-    func startScan() {
+    func startScan(_ mode: ScanRecord.Mode = .quick) {
         guard !isBusy, let interface = currentInterface else { return }
         accessWait?.cancel()
         notice = nil
-        scan = ScanState(interface: interface)
+        scan = ScanState(interface: interface, mode: mode)
         scanNetworkID = nil
 
-        let recorder = ScanRecorder(store: history)
-        run(engine.start(on: interface), on: interface, reason: "Network scan") { [self] event in
+        // Полный скан будит известные устройства, которые не нашлись. Без истории будить некого.
+        let known = mode == .full ? (try? history.knownAddresses(for: interface, limit: 32)) ?? [] : []
+        let recorder = ScanRecorder(store: history, mode: mode)
+        run(engine.start(on: interface, mode: mode, known: known), on: interface, reason: "Network scan") { [self] event in
             // Сначала история: к концу скана в ней уже всё найденное.
             do { try await recorder.record(event) } catch { historyWriteFailed() }
             if scanNetworkID == nil { scanNetworkID = await recorder.networkId }
@@ -426,7 +437,7 @@ final class AppModel {
 
     private func scanFinished(_ outcome: ScanOutcome) {
         guard let scan else { return }
-        if outcome == .failed(.localNetworkDenied) { startWhenAllowed(scan.interface) }
+        if outcome == .failed(.localNetworkDenied) { startWhenAllowed(scan.interface, mode: scan.mode) }
         switch outcome {
         case .done, .failed(.localNetworkDenied):
             // О запрете говорит плашка или отдельное состояние.
@@ -443,7 +454,7 @@ final class AppModel {
 
     /// О своём решении система не сообщает, поэтому доступ проверяется раз в секунду.
     /// После согласия начинается скан, который пользователь уже просил.
-    private func startWhenAllowed(_ interface: NetworkInterface) {
+    private func startWhenAllowed(_ interface: NetworkInterface, mode: ScanRecord.Mode) {
         accessWait = Task {
             while true {
                 try? await Task.sleep(for: .seconds(1))
@@ -451,7 +462,7 @@ final class AppModel {
                 let allowed = await Self.isAllowed(on: interface)
                 guard !Task.isCancelled else { return }
                 // Идущий ping закончится сам, тогда и начнётся скан.
-                if allowed, !isBusy { return startScan() }
+                if allowed, !isBusy { return startScan(mode) }
             }
         }
     }

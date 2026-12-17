@@ -33,6 +33,7 @@ private struct DeviceCard: View {
         Form {
             if let other = snapshot.mergeSuggestion(for: item) { suggestion(other) }
             main
+            DeviceNamesSections(item: item)
             PingSection(item: item, network: snapshot.network)
             if let details {
                 // Одновременные IP уже есть в основном блоке. История нужна, когда в ней есть что-то ещё.

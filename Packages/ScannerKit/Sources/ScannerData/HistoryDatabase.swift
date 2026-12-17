@@ -83,6 +83,41 @@ enum HistoryDatabase {
                 CREATE INDEX index_ip_history_deviceId ON ip_history (deviceId);
                 """)
         }
+        migrator.registerMigration("v2-names") { db in
+            try db.execute(sql: """
+                CREATE TABLE device_name (
+                    deviceId INTEGER NOT NULL REFERENCES device(id) ON DELETE CASCADE,
+                    source TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    firstSeenAt INTEGER NOT NULL,
+                    lastSeenAt INTEGER NOT NULL,
+                    PRIMARY KEY (deviceId, source, value)
+                );
+                CREATE INDEX index_device_name_deviceId ON device_name (deviceId);
+
+                CREATE TABLE device_service (
+                    deviceId INTEGER NOT NULL REFERENCES device(id) ON DELETE CASCADE,
+                    source TEXT NOT NULL,
+                    type TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    port INTEGER,
+                    lastSeenAt INTEGER NOT NULL,
+                    PRIMARY KEY (deviceId, source, type, name)
+                );
+                CREATE INDEX index_device_service_deviceId ON device_service (deviceId);
+
+                CREATE TABLE device_attr (
+                    deviceId INTEGER NOT NULL REFERENCES device(id) ON DELETE CASCADE,
+                    source TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    lastSeenAt INTEGER NOT NULL,
+                    PRIMARY KEY (deviceId, source, key)
+                );
+                CREATE INDEX index_device_attr_deviceId ON device_attr (deviceId);
+                """)
+        }
         return migrator
     }
 }
@@ -114,3 +149,6 @@ extension DeviceRecord: FetchableRecord {}
 extension ScanRecord: FetchableRecord {}
 extension ObservationRecord: FetchableRecord {}
 extension IpHistoryRecord: FetchableRecord {}
+extension DeviceNameRecord: FetchableRecord {}
+extension DeviceServiceRecord: FetchableRecord {}
+extension DeviceAttrRecord: FetchableRecord {}

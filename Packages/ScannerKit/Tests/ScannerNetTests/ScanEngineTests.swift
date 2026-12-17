@@ -85,7 +85,8 @@ struct ScanEngineTests {
         }
         #expect(infos.map(\.0) == [ip(1)])
         #expect(try #require(infos.first).1 > 3.9 && infos[0].1 < 4.1)
-        #expect(network.now < 5)
+        // Ещё до секунды — reverse DNS: шлюз на PTR-запросы не отвечает.
+        #expect(network.now < 6)
     }
 
     @Test func reportsDevicesBeforeFirstPassEnds() async throws {

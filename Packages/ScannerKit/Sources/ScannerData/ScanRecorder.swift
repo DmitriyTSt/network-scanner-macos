@@ -43,6 +43,14 @@ public actor ScanRecorder {
             try await found(ip, mac, rttMs: nil)
         case let .info(ip, mac, .icmp(rtt)):
             try await found(ip, mac, rttMs: rtt)
+        case let .info(ip, mac, info):
+            guard let active, let source = info.source else { return }
+            let enrichment = EnrichmentParser.parse(info)
+            guard !enrichment.isEmpty else { return }
+            try await store.recordInfo(
+                networkId: active.networkId, scanId: active.scanId, mac: mac, ip: ip, source: source, enrichment,
+                now: now()
+            )
         case .progress:
             break
         case let .finished(outcome):
@@ -56,7 +64,7 @@ public actor ScanRecorder {
         }
     }
 
-    private func found(_ ip: IPv4Address, _ mac: MacAddress, rttMs: Double?) async throws {
+    private func found(_ ip: IPv4Address, _ mac: MacAddress?, rttMs: Double?) async throws {
         guard let active else { return }
         try await store.recordFound(
             networkId: active.networkId, scanId: active.scanId, mac: mac, ip: ip, rttMs: rttMs, now: now()

@@ -4,7 +4,8 @@ public enum ScanEvent: Hashable, Sendable {
     /// Интерфейс дополнен MAC шлюза, если его удалось узнать.
     case started(NetworkInterface)
     case found(IPv4Address, MacAddress)
-    case info(IPv4Address, MacAddress, DeviceInfo)
+    /// MAC неизвестен, если узел ответил раньше, чем нашёлся по ARP.
+    case info(IPv4Address, MacAddress?, DeviceInfo)
     case progress(ScanProgress)
     case finished(ScanOutcome)
 }
@@ -13,15 +14,68 @@ public enum ScanEvent: Hashable, Sendable {
 public enum DeviceInfo: Hashable, Sendable {
     /// Время ответа на ICMP echo, мс.
     case icmp(rtt: Double)
+    /// Имя из PTR-записи DNS-сервера сети, как есть: «tv.lan.».
+    case dns(hostname: String)
+    case mdns(MdnsInfo)
+    /// Имя компьютера и рабочая группа из NBSTAT.
+    case netbios(name: String?, workgroup: String?)
+}
+
+/// Что узел сообщил о себе по mDNS/DNS-SD. Перенос полей `device_info` из `nodemcu/src/enricher.cpp`.
+public struct MdnsInfo: Hashable, Sendable {
+    public struct Service: Hashable, Sendable {
+        /// «_airplay._tcp»
+        public let type: String
+        /// Имя экземпляра, может быть пустым.
+        public let name: String
+        /// Известен из SRV-записи.
+        public let port: UInt16?
+
+        public init(type: String, name: String, port: UInt16?) {
+            self.type = type
+            self.name = name
+            self.port = port
+        }
+    }
+
+    public struct Txt: Hashable, Sendable {
+        public let key: String
+        public let value: String
+
+        public init(key: String, value: String) {
+            self.key = key
+            self.value = value
+        }
+    }
+
+    /// Имя хоста как в записи: «lr-tv.local».
+    public var hostname: String?
+    public var txt: [Txt]
+    public var services: [Service]
+
+    public init(hostname: String? = nil, txt: [Txt] = [], services: [Service] = []) {
+        self.hostname = hostname
+        self.txt = txt
+        self.services = services
+    }
+
+    public var isEmpty: Bool { hostname == nil && txt.isEmpty && services.isEmpty }
 }
 
 public struct ScanProgress: Hashable, Sendable {
     public enum Stage: Hashable, Sendable {
-        case discovery, discoveryRetry, rtt
+        case discovery
+        /// Повтор по ненайденным. В полном скане проходов три.
+        case discoveryRetry(pass: Int, passes: Int)
+        /// Запросы известным по истории устройствам, которые не нашлись.
+        case wake
+        case rtt
+        case reverseDNS, mdns, netbios
     }
 
     public let stage: Stage
     public let completed: Int
+    /// 0 — сколько осталось, неизвестно.
     public let total: Int
 
     public init(stage: Stage, completed: Int, total: Int) {

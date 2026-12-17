@@ -137,3 +137,61 @@ public struct IpHistoryRecord: Hashable, Sendable, Identifiable, Codable {
         self.lastSeenAt = lastSeenAt
     }
 }
+
+/// Сетевое имя устройства из одного источника. Значения разных источников хранятся параллельно.
+public struct DeviceNameRecord: Hashable, Sendable, Codable {
+    public var deviceId: Int64
+    /// `InfoSource.rawValue`.
+    public var source: String
+    /// `NameKind.rawValue`.
+    public var kind: String
+    public var value: String
+    public var firstSeenAt: Int64
+    public var lastSeenAt: Int64
+
+    public init(deviceId: Int64, source: String, kind: String, value: String, firstSeenAt: Int64, lastSeenAt: Int64) {
+        self.deviceId = deviceId
+        self.source = source
+        self.kind = kind
+        self.value = value
+        self.firstSeenAt = firstSeenAt
+        self.lastSeenAt = lastSeenAt
+    }
+}
+
+/// Сервис DNS-SD: тип, имя экземпляра, порт.
+public struct DeviceServiceRecord: Hashable, Sendable, Codable {
+    public var deviceId: Int64
+    public var source: String
+    public var type: String
+    public var name: String
+    public var port: Int?
+    public var lastSeenAt: Int64
+
+    public init(deviceId: Int64, source: String, type: String, name: String, port: Int?, lastSeenAt: Int64) {
+        self.deviceId = deviceId
+        self.source = source
+        self.type = type
+        self.name = name
+        self.port = port
+        self.lastSeenAt = lastSeenAt
+    }
+}
+
+/// Атрибут (производитель, модель, рабочая группа): последнее значение на источник.
+public struct DeviceAttrRecord: Hashable, Sendable, Codable {
+    public var deviceId: Int64
+    public var source: String
+    /// `AttrKey.rawValue`.
+    public var key: String
+    public var value: String
+    public var lastSeenAt: Int64
+
+    public init(deviceId: Int64, source: String, key: String, value: String, lastSeenAt: Int64) {
+        self.deviceId = deviceId
+        self.source = source
+        self.key = key
+        self.value = value
+        self.lastSeenAt = lastSeenAt
+    }
+}

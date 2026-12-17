@@ -62,14 +62,17 @@ public final class HistoryStore: Sendable {
         }
     }
 
-    /// Находит сеть или заводит новую и обновляет то, что о ней теперь известно.
-    private func ensureNetwork(_ db: Database, _ interface: NetworkInterface, _ identity: NetworkIdentity) throws -> Int64 {
+    private static func matchNetwork(_ db: Database, _ identity: NetworkIdentity) throws -> NetworkRecord? {
         let known = try NetworkRecord.fetchAll(db, sql: """
             SELECT n.* FROM network n WHERE n.subnet = ?
             ORDER BY (SELECT MAX(s.startedAt) FROM scan s WHERE s.networkId = n.id) DESC, n.id DESC
             """, arguments: [identity.subnet])
+        return NetworkMatcher.match(identity, in: known)
+    }
 
-        guard let network = NetworkMatcher.match(identity, in: known) else {
+    /// Находит сеть или заводит новую и обновляет то, что о ней теперь известно.
+    private func ensureNetwork(_ db: Database, _ interface: NetworkInterface, _ identity: NetworkIdentity) throws -> Int64 {
+        guard let network = try Self.matchNetwork(db, identity) else {
             try db.execute(
                 sql: "INSERT INTO network (ssid, subnet, gateway, gatewayMac, kind) VALUES (?, ?, ?, ?, ?)",
                 arguments: [identity.ssid, identity.subnet, interface.gateway, identity.gatewayMac, interface.recordKind]
@@ -227,6 +230,52 @@ public final class HistoryStore: Sendable {
         return deviceId
     }
 
+    /// Сведения от устройства одной транзакцией вместе с наблюдением. Перенос `HistoryDao.recordInfo`.
+    /// Возвращает номер устройства.
+    @discardableResult
+    func recordInfo(
+        networkId: Int64, scanId: Int64, mac: MacAddress?, ip: IPv4Address, source: InfoSource, _ enrichment: Enrichment,
+        now: Int64
+    ) async throws -> Int64 {
+        try await writer.write { db in
+            let deviceId = try Self.recordFound(
+                db, networkId: networkId, scanId: scanId, mac: mac, ip: ip, rttMs: nil, now: now
+            )
+            for name in enrichment.names {
+                try db.execute(sql: """
+                    INSERT INTO device_name (deviceId, source, kind, value, firstSeenAt, lastSeenAt) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (deviceId, source, value) DO UPDATE SET lastSeenAt = excluded.lastSeenAt, kind = excluded.kind
+                    """, arguments: [deviceId, source.rawValue, name.kind.rawValue, name.value, now, now])
+            }
+            for service in enrichment.services {
+                // Без порта (только PTR) известный порт не затирается.
+                try db.execute(sql: """
+                    INSERT INTO device_service (deviceId, source, type, name, port, lastSeenAt) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (deviceId, source, type, name) DO UPDATE SET
+                        port = COALESCE(excluded.port, port), lastSeenAt = excluded.lastSeenAt
+                    """, arguments: [deviceId, source.rawValue, service.type, service.name, service.port, now])
+            }
+            for attr in enrichment.attrs {
+                try db.execute(sql: """
+                    INSERT OR REPLACE INTO device_attr (deviceId, source, key, value, lastSeenAt) VALUES (?, ?, ?, ?, ?)
+                    """, arguments: [deviceId, source.rawValue, attr.key.rawValue, attr.value, now])
+            }
+            return deviceId
+        }
+    }
+
+    /// Адреса известных устройств сети интерфейса для пробуждения в полном скане, самые свежие сначала.
+    /// Перенос `HistoryRepository.hints`. Короткий запрос по индексу, поэтому синхронный: скан начинается без задержки.
+    public func knownAddresses(for interface: NetworkInterface, limit: Int) throws -> [IPv4Address] {
+        guard let identity = interface.networkIdentity else { return [] }
+        return try writer.read { db in
+            guard let network = try Self.matchNetwork(db, identity) else { return [] }
+            return try IPv4Address.fetchAll(db, sql: """
+                SELECT currentIp FROM device WHERE networkId = ? ORDER BY lastSeenAt DESC, id DESC LIMIT ?
+                """, arguments: [network.id, limit])
+        }
+    }
+
     private static func deviceByMac(
         _ db: Database, networkId: Int64, scanId: Int64, mac: MacAddress, ip: IPv4Address
     ) throws -> DeviceRecord? {
@@ -336,6 +385,9 @@ public final class HistoryStore: Sendable {
             "UPDATE OR IGNORE observation SET deviceId = ? WHERE deviceId = ?",
             "UPDATE ip_history SET deviceId = ? WHERE deviceId = ?",
             "UPDATE device_mac SET deviceId = ? WHERE deviceId = ?",
+            "UPDATE OR IGNORE device_name SET deviceId = ? WHERE deviceId = ?",
+            "UPDATE OR IGNORE device_service SET deviceId = ? WHERE deviceId = ?",
+            "UPDATE OR IGNORE device_attr SET deviceId = ? WHERE deviceId = ?",
         ] {
             try db.execute(sql: sql, arguments: [to, from])
         }

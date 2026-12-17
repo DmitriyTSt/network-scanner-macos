@@ -1,3 +1,4 @@
+import ScannerCore
 import SwiftUI
 
 @main
@@ -24,7 +25,7 @@ struct ScannerApp: App {
     }
 }
 
-/// Меню «Сеть». Полный скан появится на этапе 5.
+/// Меню «Сеть».
 private struct ScanCommands: Commands {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
@@ -37,6 +38,12 @@ private struct ScanCommands: Commands {
                 model.requestScan()
             }
             .keyboardShortcut("r")
+            .disabled(!model.canRequestScan)
+            Button("Полный скан") {
+                openWindow(id: "main")
+                model.requestScan(.full)
+            }
+            .keyboardShortcut("r", modifiers: [.shift, .command])
             .disabled(!model.canRequestScan)
             Button("Остановить") { model.cancelOperation() }
                 .keyboardShortcut(".")

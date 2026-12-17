@@ -80,13 +80,43 @@ final class SystemScanTransport: ScanTransport {
         return refused
     }
 
+    func openUDP(mdnsGroup: Bool) throws -> any UdpChannel {
+        let socket = try Socket(type: SOCK_DGRAM, interfaceIndex: index)
+        socket.setReceiveBuffer(1 << 18)
+        try socket.setMulticast(interfaceIndex: index, ttl: 255)
+        if mdnsGroup {
+            // Привязка к адресу группы, а не ко всем: адресные ответы системному mDNSResponder остаются ему.
+            try socket.bind(to: Mdns.group, port: Mdns.port)
+            try socket.join(Mdns.group, interfaceIndex: index)
+        }
+        return SystemUdpChannel(socket: socket)
+    }
+
     private func result(_ error: Int32) -> SendResult {
+        Self.result(error)
+    }
+
+    static func result(_ error: Int32) -> SendResult {
         switch error {
         case 0: .sent
         case ENOBUFS, EAGAIN, EINTR: .busy
         default: .rejected
         }
     }
+}
+
+private final class SystemUdpChannel: UdpChannel {
+    private let socket: Socket
+
+    init(socket: Socket) {
+        self.socket = socket
+    }
+
+    func send(_ bytes: [UInt8], to address: IPv4Address, port: UInt16) -> SendResult {
+        SystemScanTransport.result(socket.send(bytes, to: address, port: port))
+    }
+
+    func receive() -> [Datagram] { socket.receiveAll() }
 }
 
 enum MonotonicTime {

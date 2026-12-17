@@ -38,6 +38,12 @@ struct DeviceListView: View {
         @Bindable var model = model
 
         List(selection: $model.selectedDeviceID) {
+            // Первой строкой списка, а не над ним: вставка над списком сбивает его отступ под панелью окна.
+            if let snapshot, model.showsFullScanOffer(for: snapshot) {
+                FullScanOffer { model.dismissedFullScanOfferID = snapshot.lastScan?.id }
+                    .listRowSeparator(.hidden)
+                    .selectionDisabled()
+            }
             ForEach(rows) { row in
                 switch row {
                 case let .thisMac(interface):

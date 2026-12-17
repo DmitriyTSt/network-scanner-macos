@@ -2,7 +2,7 @@ import Foundation
 import ScannerCore
 import Synchronization
 
-/// Быстрый скан подсети и ping. Один движок живёт всё время работы приложения: он помнит, какие узлы умеют отвечать.
+/// Скан подсети и ping. Один движок живёт всё время работы приложения: он помнит, какие узлы умеют отвечать.
 public final class ScanEngine: Sendable {
     private let responders = ResponderMemory()
     private let makeTransport: @Sendable (NetworkInterface) throws -> any ScanTransport
@@ -16,11 +16,15 @@ public final class ScanEngine: Sendable {
     }
 
     /// Начинает скан. Правило «одна операция за раз» соблюдает вызывающий.
-    public func start(on interface: NetworkInterface) -> ScanSession {
+    /// - Parameter known: адреса известных по истории устройств сети, свежие первыми. Полный скан будит
+    ///   те из них, что не нашлись.
+    public func start(on interface: NetworkInterface, mode: ScanRecord.Mode = .quick, known: [IPv4Address] = []) -> ScanSession {
         ScanSession(finished: ScanEvent.finished) { [responders, makeTransport] emit in
             if let failure = ScanLimits.failure(for: interface) { throw failure }
-            let scan = QuickScan(
+            let scan = NetworkScan(
                 interface: interface,
+                mode: mode,
+                known: known,
                 transport: try makeTransport(interface),
                 responders: responders,
                 emit: emit

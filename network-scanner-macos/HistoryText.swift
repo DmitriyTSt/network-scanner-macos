@@ -76,6 +76,11 @@ extension NetworkSnapshot {
     /// «Последний скан: 19.11 14:32 · устройств: 12»
     var subtitle: String {
         guard let lastScan else { return String(localized: "Сеть ещё не сканировалась") }
+        if lastScan.mode == .full {
+            return lastScan.status.isPartial
+                ? String(localized: "Последний полный скан: \(lastScan.timeText) · устройств: \(foundCount) (неполный)")
+                : String(localized: "Последний полный скан: \(lastScan.timeText) · устройств: \(foundCount)")
+        }
         return lastScan.status.isPartial
             ? String(localized: "Последний скан: \(lastScan.timeText) · устройств: \(foundCount) (неполный)")
             : String(localized: "Последний скан: \(lastScan.timeText) · устройств: \(foundCount)")
