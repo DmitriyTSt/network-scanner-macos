@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Узлы сети, как в иконке Android-приложения (viewport 108), увеличено в 12 раз. -->
+  <g transform="translate(512 512) scale(12) translate(-54 -52)">
+    <path d="M54,40 L38,64 M54,40 L70,64 M38,64 L70,64" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="54" cy="40" r="6" fill="#FFFFFF"/>
+    <circle cx="38" cy="64" r="6" fill="#FFFFFF"/>
+    <circle cx="70" cy="64" r="6" fill="#FFFFFF"/>
+  </g>
+</svg>
